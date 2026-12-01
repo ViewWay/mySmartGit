@@ -340,6 +340,21 @@
 
 .workspace-page { min-width: 0; min-height: 0; padding: 20px 22px; overflow: auto; background: var(--surface-base); }
 
+/* ── 工具页（Nimble 式）：顶部返回胶囊 + 标题行 ── */
+.tool-page { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface-base); }
+
+.tool-page-header { flex: none; height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+
+.tool-page-back { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 15px; color: var(--text); background: var(--surface-cap); cursor: pointer; }
+
+.tool-page-back:hover { background: var(--surface-cap-hover); }
+
+.tool-page-header b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+
+.tool-page-header small { min-width: 0; overflow: hidden; color: var(--text-tertiary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+.tool-page > .workspace-page { flex: 1 1 auto; padding-top: 0; }
+
 .workspace-empty { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-tertiary); background: var(--surface-base); }
 
 .workspace-empty svg, .workspace-hint svg { color: var(--accent); }

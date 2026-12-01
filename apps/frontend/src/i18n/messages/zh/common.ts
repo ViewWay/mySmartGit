@@ -4,6 +4,7 @@ export const common = {
   'common.refresh': '刷新',
   'common.close': '关闭',
   'common.cancel': '取消',
+  'common.back': '返回',
   'common.confirm': '确认',
   'common.save': '保存',
   'common.delete': '删除',

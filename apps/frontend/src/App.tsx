@@ -34,6 +34,7 @@ import { CredentialsPanel } from './features/credentials/CredentialsPanel'
 import { HostingPanel } from './features/hosting/HostingPanel'
 import { TerminalPanel } from './features/terminal/TerminalPanel'
 import { PreferencesDialog, type PreferencesPage } from './features/preferences/PreferencesDialog'
+import { SHORTCUT_ENTRIES } from './features/preferences/shortcuts'
 import { useI18n } from './i18n'
 import { buildMenuLabels, menuActionHandlers, menuRecentIndex } from './menu/menuBridge'
 import { useNativeMenu, type NativeMenuState } from './menu/useNativeMenu'
@@ -596,17 +597,7 @@ function ChangedFilesPanel({ files, loading, activeFile, onOpenFile, onOpenHisto
 function ShortcutOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useI18n()
   if (!open) return null
-  const shortcuts = [
-    ['⌘ F', t('shortcuts.focusSearch')],
-    ['⌘ ⇧ F', t('shortcuts.fetchNow')],
-    ['⌘ ↵', t('shortcuts.openStaging')],
-    ['T', t('shortcuts.toggleView')],
-    ['W', t('shortcuts.toggleWide')],
-    ['⌘ + / −', t('shortcuts.fontZoom')],
-    ['⌘ 0', t('shortcuts.fontReset')],
-    ['⌘ /', t('shortcuts.toggleTheme')],
-    ['?', t('shortcuts.showShortcuts')],
-  ]
+  const shortcuts = SHORTCUT_ENTRIES.map(([key, labelKey]) => [key, t(labelKey)])
   return <div className="shortcut-backdrop" onClick={onClose}><section className="shortcut-dialog" onClick={(event) => event.stopPropagation()}>
     <div className="drawer-heading"><div><span className="eyebrow">{t('shortcuts.nav')}</span><h2>{t('shortcuts.title')}</h2></div><Button variant="icon" onClick={onClose}><X size={18}/></Button></div>
     <div className="shortcut-list">{shortcuts.map(([key, label]) => <div className="shortcut-row" key={key}><span>{label}</span><kbd>{key}</kbd></div>)}</div>
@@ -1648,7 +1639,12 @@ export default function App() {
         {workspaceView === 'hosting' && <HostingPanel repositoryPath={repository.path} confirm={confirm} onNotice={setRepositoryNotice}/>}
         {workspaceView === 'terminal' && <TerminalPanel repositoryPath={repository.path} onNotice={setRepositoryNotice}/>}
          {workspaceView === 'operation' && <Suspense fallback={<section className="workspace-empty"><RefreshCw className="spin" size={28}/><strong>{t('shell.loadingConflictEditor')}</strong><span>{t('shell.loadingConflictEditorHint')}</span></section>}><OperationPanel repository={repository} onSnapshot={handleSnapshot} onNotice={setRepositoryNotice} initialPath={operationPath} onReturnToChanges={() => setWorkspaceView('changes')} onClose={() => setWorkspaceView('history')}/></Suspense>}
-        {workspaceView === 'changes' && (
+        {workspaceView === 'changes' && <section className="tool-page">
+          <div className="tool-page-header">
+            <button className="tool-page-back" onClick={() => setWorkspaceView('history')} title={t('common.back')} aria-label={t('common.back')}><ArrowLeft size={16}/></button>
+            <b>{t('tab.changes')}</b>
+            <small>{t('tab.changesTitle')}</small>
+          </div>
           <StagingPage
             repository={repository}
             undoCommitMessage={undoCommitMessage}
@@ -1659,7 +1655,7 @@ export default function App() {
              onOpenLineHistory={(path, line) => setHistoryTarget({ path, line, tab: 'line', revision: 'HEAD' })}
              onOpenConflict={(path) => { setOperationPath(path); setHistoryConflictPath(path); setSelected(WORKING_TREE_COMMIT_ID); setWorkspaceView('history') }}
            />
-        )}
+        </section>}
         {workspaceView === 'stash' && <StashPage repository={repository} onSelectStash={handleSelectStash} onSnapshot={(snapshot) => {
           handleSnapshot(snapshot)
           if (snapshot.operation) {
@@ -1758,7 +1754,7 @@ export default function App() {
     />}
     <GitConfigDialog open={gitConfigOpen} onClose={() => setGitConfigOpen(false)} onNotice={setRepositoryNotice}/>
     <CommandLogPanel open={commandLogOpen} onClose={() => setCommandLogOpen(false)}/>
-    <PreferencesDialog open={preferencesOpen} page={preferencesPage} onClose={() => setPreferencesOpen(false)} onPageChange={setPreferencesPage}/>
+    <PreferencesDialog open={preferencesOpen} page={preferencesPage} onClose={() => setPreferencesOpen(false)} onPageChange={setPreferencesPage} autoFetch={{ enabled: autoFetchEnabled, interval: fetchIntervalMinutes, pollingEnabled: localPollingEnabled, pollingInterval: localPollingIntervalSeconds, lastFetchLabel: lastFetchAt ? formatDate(lastFetchAt, { hour: '2-digit', minute: '2-digit' }) : null, setEnabled: setAutoFetchEnabled, setInterval: setFetchIntervalMinutes, setPollingEnabled: setLocalPollingEnabled, setPollingInterval: setLocalPollingIntervalSeconds }} onOpenGitConfig={() => setGitConfigOpen(true)} onOpenCommandLog={() => setCommandLogOpen(true)} onOpenHosting={() => { setPreferencesOpen(false); setWorkspaceView('hosting') }}/>
     <ShortcutOverlay open={shortcutOpen} onClose={() => setShortcutOpen(false)}/>
     <ForcePushDialog open={forcePushOpen} branch={repository?.branch ?? ''} busy={activeOperation?.key === 'push'} onCancel={() => setForcePushOpen(false)} onConfirm={() => void handleForcePush()}/>
     {repository && <SequenceEditor open={historyEditOpen} repositoryPath={repository.path} baseRef={selectedCommitBase.parent ?? 'HEAD~10'} onClose={() => setHistoryEditOpen(false)} onChanged={() => { void loadRepository(repository.path).then(handleSnapshot).catch((reason) => setRepositoryNotice(String(reason))) }}/>}

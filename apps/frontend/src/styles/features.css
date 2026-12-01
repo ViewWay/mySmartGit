@@ -2165,9 +2165,12 @@
 .preferences-nav { display: flex; flex-direction: column; gap: 4px; padding: 16px 12px; border-right: 1px solid var(--line-soft); background: var(--panel-2); }
 .preferences-title { display: flex; align-items: center; gap: 8px; padding: 2px 8px 12px; color: var(--text); font-size: 13px; }
 .preferences-title svg { color: var(--accent); }
-.preferences-nav button { min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; text-align: left; font-size: 12px; cursor: pointer; }
+.preferences-nav button { min-height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; text-align: left; font-size: 12px; cursor: pointer; }
+.preferences-nav button svg { flex: 0 0 auto; color: var(--text-tertiary); }
 .preferences-nav button:hover { color: var(--text); background: var(--panel-3); }
-.preferences-nav button.active { color: var(--accent); background: var(--accent-dim); }
+.preferences-nav button:hover svg { color: var(--text-secondary); }
+.preferences-nav button.active { color: var(--text-on-accent); background: var(--accent); font-weight: 500; }
+.preferences-nav button.active svg { color: var(--text-on-accent); }
 .preferences-content { min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .preferences-heading { min-height: 52px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line-soft); }
 .preferences-heading h2 { margin: 0; font-size: 15px; }
@@ -2184,6 +2187,21 @@
 .preferences-toggle input:checked + .toggle-track { background: var(--accent); }
 .preferences-toggle input:checked + .toggle-track > span { background: #fff; transform: translateX(14px); }
 .preferences-toggle input:focus-visible + .toggle-track { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+
+/* 设置窗口头部：返回/前进胶囊 + 页标题（Nimble 式） */
+.preferences-history { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.preferences-history h2 { margin: 0 0 0 6px; font-size: 15px; white-space: nowrap; }
+.preferences-history .button-icon { width: 28px; height: 28px; min-height: 28px; border-radius: 14px; background: var(--surface-cap); }
+.preferences-history .button-icon:hover:not(:disabled) { background: var(--surface-cap-hover); color: var(--text); }
+.preferences-static { flex: none; color: var(--text-secondary); font-size: 12px; }
+.preferences-link { min-height: 44px; padding: 10px 2px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line-soft); color: var(--text); font-size: 12px; font-weight: 500; }
+.preferences-link svg { color: var(--text-tertiary); }
+.preferences-link:hover { color: var(--accent-text); }
+.preferences-link:hover svg { color: var(--accent-text); }
+.preferences-about { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 12px; text-align: center; }
+.preferences-about img { width: 56px; height: 56px; border-radius: 14px; }
+.preferences-about b { color: var(--text); font-size: 15px; }
+.preferences-about p { max-width: 420px; margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.7; }
 
 @media (max-width: 720px) {
   .preferences-dialog { grid-template-columns: minmax(0, 1fr); height: min(720px, calc(100vh - 32px)); }
