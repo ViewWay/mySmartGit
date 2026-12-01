@@ -32,9 +32,11 @@ type RepositoryQuickSwitcherProps = {
   onOpenRepositoryPath: (path: string) => void
   onOpenSubmodulePath: (path: string) => void
   onReturnToParentRepository: () => void
+  /** titlebar 变体把副行从完整路径换成当前分支，并隐藏右侧箭头。 */
+  variant?: 'sidebar' | 'titlebar'
 }
 
-export function RepositoryQuickSwitcher({ favorites, onToggleFavorite, onManageRepositories, repository, parentRepository, recentRepositories, openingRepository, openSignal, onOpenRepository, onOpenRepositoryPath, onOpenSubmodulePath, onReturnToParentRepository }: RepositoryQuickSwitcherProps) {
+export function RepositoryQuickSwitcher({ favorites, onToggleFavorite, onManageRepositories, repository, parentRepository, recentRepositories, openingRepository, openSignal, onOpenRepository, onOpenRepositoryPath, onOpenSubmodulePath, onReturnToParentRepository, variant = 'sidebar' }: RepositoryQuickSwitcherProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -145,8 +147,10 @@ export function RepositoryQuickSwitcher({ favorites, onToggleFavorite, onManageR
   return <div className="repo-switcher-wrap" ref={rootRef}>
     <button type="button" className={`repo-switcher ${open ? 'open' : ''}`} onClick={() => open ? closeSwitcher() : showSwitcher()} title={activeTarget ? `${activeTarget.label}\n${activeTarget.path}` : t('repository.manager.openLocal')}>
       <div className="repo-icon"><ActiveIcon size={17}/></div>
-      <div><strong title={activeTarget?.label}>{activeTarget?.label ?? t('repository.manager.openLocal')}</strong><span title={activeTarget?.path}>{activeTarget?.path ?? t('repository.switcher.pickRepository')}</span></div>
-      <ChevronsUpDown size={14}/>
+      {variant === 'titlebar'
+        ? <div><strong title={activeTarget?.label}>{activeTarget?.label ?? t('repository.manager.openLocal')}</strong><small title={activeTarget?.path}>{repository?.branch ?? activeTarget?.path ?? t('repository.switcher.pickRepository')}</small></div>
+        : <div><strong title={activeTarget?.label}>{activeTarget?.label ?? t('repository.manager.openLocal')}</strong><span title={activeTarget?.path}>{activeTarget?.path ?? t('repository.switcher.pickRepository')}</span></div>}
+      {variant !== 'titlebar' && <ChevronsUpDown size={14}/>}
     </button>
     {menu && createPortal(menu, rootRef.current?.closest('.app-shell') ?? document.body)}
   </div>

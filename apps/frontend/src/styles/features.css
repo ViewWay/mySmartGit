@@ -23,37 +23,37 @@
 
 .structure-tags-section { padding-top: 6px; }
 
-.commit-table { min-width: 0; min-height: 0; flex: 1; display: grid; grid-template-rows: 35px minmax(0, 1fr); }
+/* Nimble 式提交列表：无表头行式布局，泳道 SVG 由行内 --graph-w 定宽。 */
+.commit-table { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
 
-.commit-columns-header { position: relative; min-width: 0; display: grid; align-items: center; border-bottom: 1px solid var(--border); color: var(--text-tertiary); background: var(--surface-raised); letter-spacing: .08em; text-transform: uppercase; }
+.commit-list { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 
-.commit-list { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #595959 transparent; }
+.commit-row { position: relative; width: 100%; height: 30px; padding: 0 14px 0 0; display: flex; align-items: center; contain: layout style; border: 0; color: var(--text); text-align: left; background: transparent; cursor: pointer; }
 
-.commit-row { position: relative; width: 100%; height: 32px; padding: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; contain: layout style; border: 0; color: var(--text); text-align: left; background: transparent; cursor: pointer; }
+.commit-row:hover { background: var(--surface-row-hover); }
 
-.commit-row:hover { background: var(--surface-hover); }
+.commit-row.search-match { background: color-mix(in srgb, var(--warning) 16%, var(--surface-row-hover)); box-shadow: inset 3px 0 var(--warning); }
 
-.commit-row.search-match { background: color-mix(in srgb, var(--warning) 16%, var(--surface-raised)); box-shadow: inset 3px 0 var(--warning); }
+.commit-row.search-match:hover { background: color-mix(in srgb, var(--warning) 24%, var(--surface-row-hover)); }
 
-.commit-row.search-match:hover { background: color-mix(in srgb, var(--warning) 24%, var(--surface-raised)); }
+.commit-row.selected { color: var(--text); background: var(--surface-row-selected); }
 
-.commit-row.selected { color: var(--selection-text); background: var(--selection-surface); box-shadow: inset 3px 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); }
-
-.commit-row.working-tree { background: color-mix(in srgb, #faad14 7%, transparent); }
-
-.commit-row.working-tree:hover { background: color-mix(in srgb, #faad14 12%, var(--panel)); }
-
-.commit-row.working-tree.selected { background: color-mix(in srgb, #faad14 15%, var(--bg)); box-shadow: inset 2px 0 #faad14; }
-
-.commit-row.search-current { background: color-mix(in srgb, var(--warning) 30%, var(--surface-raised)); box-shadow: inset 3px 0 var(--warning), inset 0 0 0 1px color-mix(in srgb, var(--warning) 76%, transparent); }
-
-.commit-row.time-break::before { content: ''; position: absolute; top: 0; right: 8px; left: var(--time-divider-left); height: 1px; background: color-mix(in srgb, var(--accent) 34%, transparent); z-index: 3; }
-
-.commit-row.time-break:hover .time-divider-label { background: var(--panel); }
-
-.commit-row.time-break.selected .time-divider-label { background: var(--accent-dim); }
+.commit-row.search-current { background: color-mix(in srgb, var(--warning) 28%, var(--surface-row-selected)); box-shadow: inset 3px 0 var(--warning); }
 
 .commit-list-spacer { width: 1px; flex: 0 0 auto; pointer-events: none; }
+
+/* 行内四段：泳道 / 分支胶囊 / 消息 / 可选列（hash、提交人、时间）*/
+.row-refs { flex: 0 1 auto; min-width: 0; margin-left: 4px; display: flex; align-items: center; gap: 4px; }
+
+.row-message { min-width: 0; flex: 1 1 auto; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+
+.row-hash { flex: none; width: 62px; margin-left: 10px; overflow: hidden; color: var(--text-tertiary); font: 12px var(--font-code); text-overflow: ellipsis; white-space: nowrap; }
+
+.row-author { flex: none; max-width: 120px; margin-left: 10px; overflow: hidden; color: var(--text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+.row-author.filtered-author { color: var(--accent-text); font-weight: 600; }
+
+.row-time { flex: none; margin-left: 10px; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .commit-list-footer { padding: 10px; color: var(--faint); font-size: 11px; text-align: center; }
 
@@ -71,21 +71,21 @@
 
 .graph-segment.stash, .graph-segment.working { stroke-dasharray: 4 4; opacity: .76; }
 
-.commit-dot { position: absolute; top: 50%; width: 16px; height: 16px; border: 0; border-radius: 50%; box-shadow: none; transform: translate(-50%, -50%); z-index: 2; }
+.commit-dot { position: absolute; top: 50%; width: 10px; height: 10px; border: 0; border-radius: 50%; box-shadow: none; transform: translate(-50%, -50%); z-index: 2; }
 
 .commit-dot.terminal { box-shadow: 0 0 0 1.5px currentColor; }
 
-.commit-dot.merge { width: 16px; height: 16px; border: 0; box-shadow: inset 0 0 0 1.5px currentColor; }
+.commit-dot.merge { width: 10px; height: 10px; border: 0; box-shadow: inset 0 0 0 1.5px currentColor; }
 
-.commit-dot.merge::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: currentColor; }
+.commit-dot.merge::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: currentColor; }
 
-.commit-dot.stash { width: 16px; height: 16px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.commit-dot.stash { width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; transform: translate(-50%, -50%) rotate(45deg); }
 
-.commit-dot.stash::after { content: ''; position: absolute; inset: 3px; border-radius: 1px; background: currentColor; }
+.commit-dot.stash::after { content: ''; position: absolute; inset: 2px; border-radius: 1px; background: currentColor; }
 
-.commit-dot.working { width: 18px; height: 18px; border: 1.5px dashed currentColor; border-radius: 4px; }
+.commit-dot.working { width: 12px; height: 12px; border: 1.5px dashed currentColor; border-radius: 4px; }
 
-.commit-dot.working::after { content: ''; position: absolute; inset: 3px; border-radius: 1px; background: currentColor; }
+.commit-dot.working::after { content: none; }
 
 .commit-content { min-width: 0; display: grid; gap: 2px; }
 
@@ -101,7 +101,7 @@
 
 .commit-time { padding-left: 10px; color: var(--faint); font-size: 10px; white-space: nowrap; }
 
-.commit-details { padding: 8px; background: var(--surface-raised); }
+.commit-details { min-height: 0; display: flex; flex-direction: column; background: var(--surface-inspector); }
 
 .commit-text-panel { margin-top: 14px; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-base); height: 0; flex: 1; display: flex; flex-direction: column; }
 
@@ -1282,10 +1282,6 @@
 .commit-compose .commit-full-message { min-height: 150px; height: 0; flex: 1; }
 
 .commit-columns-header { font-size: 12px; }
-
-.commit-row { height: 32px; }
-
-.commit-subject > span:first-child { font-size: 12px; }
 
 .commit-text-toolbar span, .changed-files-heading strong, .diff-title strong { font-size: 11px; }
 

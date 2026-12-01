@@ -63,7 +63,7 @@ describe('semantic style architecture', () => {
     expect(components).toContain('box-shadow: 0 0 0 2px var(--accent-dim);')
     expect(components).toContain('border-radius: var(--radius-lg);')
     expect(components).toContain('box-shadow: var(--shadow-2);')
-    expect(layout).toContain('grid-template-rows: 52px 1fr 26px;')
+    expect(layout).toContain('grid-template-rows: 50px minmax(0, 1fr);')
   })
 
   it('keeps shared button behavior in the owning component layer', () => {
@@ -129,10 +129,11 @@ describe('semantic style architecture', () => {
     expect(app).toContain("t('history.filter.committerMulti')")
     expect(app).toContain("t('history.filter.byBranch')")
     expect(app).toContain('committerName(commit)')
+    // Nimble 式：分支/提交人/时间/列开关集中在标题栏「显示」浮层。
     expect(app).toContain('checked={branchFilter.includes(branch)}')
-    expect(app).toContain('committerColumnVisible ? `${widths.author}px` : \'\'')
-    expect(app).toMatch(/message-label[^\n]*\{committerFilterButton\}/)
-    expect(app).toMatch(/const committerFilterButton = .*aria-label=\{t\('history\.filter\.committer'\)\}/)
+    expect(app).toContain('setCommitterFilter((values) => toggleFilterValue(values, committer))')
+    expect(app).toContain('const committerColumnVisible = visibleColumns.committer ?? true')
+    expect(app).toMatch(/className="options-head">\{t\('history\.filter\.committerMulti'\)\}/)
   })
 
   it('places the diff close control at the far end of the toolbar', () => {
@@ -151,10 +152,10 @@ describe('semantic style architecture', () => {
     expect(branchMenu).not.toContain('切换到该分支')
   })
 
-  it('closes the notifications popover on outside pointer input', () => {
+  it('closes the search palette on outside pointer input', () => {
     expect(app).toContain("document.addEventListener('pointerdown'")
-    expect(app).toContain('notificationButtonRef.current?.contains(event.target as Node)')
-    expect(app).toContain('notificationPopoverRef.current?.contains(event.target as Node)')
+    expect(app).toContain("?.contains(event.target as Node)")
+    expect(app).toContain("closePalette()")
   })
 
   it('keeps all diff toolbar actions reachable when search is open', () => {
@@ -196,9 +197,10 @@ describe('semantic style architecture', () => {
 
   it('opens commit details from a selected row and closes them from the panel', () => {
     expect(app).toContain("usePersistentState('branchline.inspectorCollapsed.v2', true")
-    expect(app).toContain('onSelect={(id) => { setSelected(id); setInspectorCollapsed(false) }}')
+    expect(app).toContain('onSelect={jumpToCommit}')
+    expect(app).toContain('setInspectorCollapsed(false)')
     expect(app).toContain('onClose={() => setInspectorCollapsed(true)}')
-    expect(app).toContain('className="detail-heading-actions"')
+    expect(app).toContain('className="details-bar"')
     expect(app).not.toContain('title={inspectorCollapsed ? \'展开右侧面板\' : \'收起右侧面板\'}')
   })
 })

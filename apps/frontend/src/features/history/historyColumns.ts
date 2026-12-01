@@ -2,7 +2,7 @@ export type HistoryColumnWidths = { branch: number; graph: number; time: number;
 export type HistoryVisibleColumns = { time: boolean; hash: boolean; committer?: boolean }
 
 export const DEFAULT_HISTORY_COLUMN_WIDTHS: HistoryColumnWidths = { branch: 140, graph: 200, time: 104, hash: 82, author: 110 }
-export const DEFAULT_HISTORY_VISIBLE_COLUMNS: HistoryVisibleColumns = { time: false, hash: false, committer: true }
+export const DEFAULT_HISTORY_VISIBLE_COLUMNS: HistoryVisibleColumns = { time: true, hash: false, committer: false }
 
 export function isHistoryColumnWidths(value: unknown): value is HistoryColumnWidths {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false

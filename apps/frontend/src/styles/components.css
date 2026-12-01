@@ -303,43 +303,30 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 
 .list-heading > div:last-child { display: flex; }
 
-.time-divider-label { position: absolute; top: 0; left: calc(var(--time-divider-left) + 10px); padding: 0 5px; color: color-mix(in srgb, var(--accent) 82%, var(--text)); background: var(--panel); font-size: 10px; font-weight: 700; line-height: 13px; white-space: nowrap; transform: translateY(-50%); z-index: 4; pointer-events: none; }
-
-.branch-cell { min-width: 0; padding: 0 10px; display: flex; align-items: center; gap: 4px; overflow: hidden; }
-
-.graph-cell { min-width: 0; }
-
-.message-cell { min-width: 0; padding: 0 8px; }
-
-.author-cell { min-width: 0; padding: 0 8px; display: flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; }
-
-.author-cell > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.optional-cell { min-width: 0; padding: 0 8px; overflow: hidden; color: var(--muted); font-family: var(--font-code); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-
-.time-cell { font-variant-numeric: tabular-nums; }
-
-.avatar.tiny { width: 20px; height: 20px; flex: 0 0 auto; border-radius: 5px; font-size: 7px; }
-
-.graph-cell { position: relative; align-self: stretch; overflow: hidden; }
+.graph-cell { position: relative; flex: none; width: var(--graph-w, 56px); align-self: stretch; overflow: hidden; }
 
 .graph-segments { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 
-.graph-segment { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .8; vector-effect: non-scaling-stroke; }
+.graph-segment { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .9; vector-effect: non-scaling-stroke; }
 
-.graph-segment.branch { opacity: .9; }
+.graph-segment.branch { opacity: .95; }
 
-.graph-segment.converge { opacity: .84; }
+.graph-segment.converge { opacity: .88; }
 
-.ref { min-width: 0; flex: 0 1 auto; height: 16px; padding: 0 5px; display: flex; align-items: center; gap: 3px; overflow: hidden; border: 0; border-radius: 3px; color: #111827!important; background: #9ee8e3; font-size: 10px; box-shadow: none; }
+/* Nimble 风格分支胶囊：泳道同色实底、白字；Stash 黄底深字，工作区用胶囊灰。 */
+.ref { min-width: 0; flex: 0 1 auto; max-width: 360px; height: 19px; padding: 0 7px; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; border: 0; border-radius: 5px; color: #fff!important; background: var(--surface-cap); font-size: 12px; font-weight: 600; letter-spacing: .01em; box-shadow: none; }
 
 .ref > svg { flex: 0 0 auto; }
 
 .ref > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.ref.ref-working { color: #3d2a00!important; background: #ffd666; }
+.ref .ref-current { color: #fff; }
 
-.working-tree .avatar { color: #ffd666; background: color-mix(in srgb, #faad14 18%, var(--panel)); }
+.ref.ref-stash { color: #1f1600!important; }
+
+.ref.ref-stash .ref-current { color: #1f1600; }
+
+.ref.ref-working { color: var(--text)!important; background: var(--surface-cap); }
 
 .empty-search { height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: var(--faint); }
 
@@ -404,10 +391,6 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 .filter-check-hidden { opacity: 0; }
 
 .column-config-menu > button:hover, .column-config-menu > button.active { color: #1677ff; background: var(--accent-dim); }
-
-.author-cell.filtered-author { color: var(--accent); font-weight: 700; }
-
-.author-cell.filtered-author .avatar { color: #ffffff; background: var(--accent); }
 
 .segmented { padding: 2px; display: flex; flex: 0 0 auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-base); }
 
@@ -781,17 +764,7 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 
 .profile span, .sync-state, kbd { font-size: 12px; }
 
-.author-cell { font-size: 12px; }
-
-.avatar.tiny { font-size: 8px; }
-
-.ref { height: 20px; font-size: 12px; }
-
 .eyebrow { font-size: 10px; }
-
-.identity-row strong { font-size: 12px; }
-
-.identity-row span { font-size: 12px; }
 
 .context-menu-title { font-size: 12px; }
 
