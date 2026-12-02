@@ -10,7 +10,10 @@ describe('history column persistence validators', () => {
   })
 
   it('accepts the optional committer visibility flag and existing saved settings', () => {
-    expect(DEFAULT_HISTORY_VISIBLE_COLUMNS.committer).toBe(true)
+    // Nimble 式默认：时间列显示，Hash/提交人默认收进「显示」浮层。
+    expect(DEFAULT_HISTORY_VISIBLE_COLUMNS.time).toBe(true)
+    expect(DEFAULT_HISTORY_VISIBLE_COLUMNS.hash).toBe(false)
+    expect(DEFAULT_HISTORY_VISIBLE_COLUMNS.committer).toBe(false)
     expect(isHistoryVisibleColumns({ time: true, hash: false })).toBe(true)
     expect(isHistoryVisibleColumns({ time: true, hash: false, committer: false })).toBe(true)
     expect(isHistoryVisibleColumns({ time: 'true', hash: false })).toBe(false)

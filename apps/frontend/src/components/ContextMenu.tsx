@@ -7,9 +7,11 @@ type ContextMenuProps = {
   y: number
   onClose: () => void
   children: ReactNode
+  /** 追加到 .context-menu 上的自定义类（如「显示」浮层的加宽样式）。 */
+  className?: string
 }
 
-export function ContextMenu({ x, y, onClose, children }: ContextMenuProps) {
+export function ContextMenu({ x, y, onClose, children, className }: ContextMenuProps) {
   const [closing, setClosing] = useState(false)
   const [position, setPosition] = useState({ left: x, top: y, maxHeight: window.innerHeight - 16 })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -79,6 +81,6 @@ export function ContextMenu({ x, y, onClose, children }: ContextMenuProps) {
   const portalTarget = document.querySelector('.app-shell') ?? document.body
 
   return createPortal(<div className={`context-menu-layer ${closing ? 'closing' : ''}`} onPointerDown={(event) => { if (event.button !== 2) requestClose() }} onContextMenu={reopenAtPointer}>
-    <div ref={menuRef} className="context-menu" style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, overflowY: 'auto' }} onPointerDown={(event) => event.stopPropagation()} onClickCapture={delayMenuAction}>{children}</div>
+    <div ref={menuRef} className={`context-menu ${className ?? ''}`} style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, overflowY: 'auto' }} onPointerDown={(event) => event.stopPropagation()} onClickCapture={delayMenuAction}>{children}</div>
   </div>, portalTarget)
 }

@@ -90,7 +90,10 @@ fn validate_remote_name(root: &Path, raw: &str) -> Result<String, String> {
     if name.starts_with('-') {
         return Err("远程名称不能以 - 开头，否则会被 Git 当成命令选项".to_string());
     }
-    if name.contains('/') || name.contains("..") || name.starts_with('.') || name.ends_with('.')
+    if name.contains('/')
+        || name.contains("..")
+        || name.starts_with('.')
+        || name.ends_with('.')
         || name.ends_with(".lock")
     {
         return Err("远程名称不能包含 / 或 ..，也不能以 . 开头或结尾".to_string());
@@ -98,7 +101,12 @@ fn validate_remote_name(root: &Path, raw: &str) -> Result<String, String> {
     if has_forbidden_character(name) {
         return Err("远程名称不能包含空白、控制字符或 Git 特殊字符".to_string());
     }
-    check_ref_format(root, &format!("refs/remotes/{name}/placeholder"), "远程", name)?;
+    check_ref_format(
+        root,
+        &format!("refs/remotes/{name}/placeholder"),
+        "远程",
+        name,
+    )?;
     Ok(name.to_string())
 }
 
@@ -323,7 +331,11 @@ fn remote_cached_branches(root: &Path, name: &str) -> Vec<String> {
     let prefix = format!("refs/remotes/{name}/");
     lines_of(&optional(
         root,
-        &["for-each-ref", "--format=%(refname)", &format!("refs/remotes/{name}")],
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            &format!("refs/remotes/{name}"),
+        ],
     ))
     .into_iter()
     .filter_map(|reference| reference.strip_prefix(&prefix).map(ToString::to_string))
@@ -334,12 +346,23 @@ fn remote_cached_branches(root: &Path, name: &str) -> Vec<String> {
 /// 单个远程的完整视图（URL 已脱敏）。
 /// push 地址读取 `remote.<name>.pushurl` 配置本身：为空表示「沿用 fetch 地址」，
 /// 不能用 `git remote get-url --push`，因为它在未配置时会回落到 fetch 地址。
-fn parse_one_remote(root: &Path, name: &str, upstreams: &[(String, String)]) -> RepositoryRemoteDetail {
-    let (fetch_urls, fetch_redacted) = redact_urls(config_list(root, &format!("remote.{name}.url")));
-    let (push_urls, push_redacted) = redact_urls(config_list(root, &format!("remote.{name}.pushurl")));
+fn parse_one_remote(
+    root: &Path,
+    name: &str,
+    upstreams: &[(String, String)],
+) -> RepositoryRemoteDetail {
+    let (fetch_urls, fetch_redacted) =
+        redact_urls(config_list(root, &format!("remote.{name}.url")));
+    let (push_urls, push_redacted) =
+        redact_urls(config_list(root, &format!("remote.{name}.pushurl")));
     let head_branch = optional(
         root,
-        &["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{name}/HEAD")],
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            &format!("refs/remotes/{name}/HEAD"),
+        ],
     )
     .trim()
     .to_string();
@@ -432,11 +455,24 @@ pub(crate) fn parse_tag_details(root: &Path) -> Vec<RepositoryTagDetail> {
         let email = fields[8].trim();
         Some(RepositoryTagDetail {
             name: name.to_string(),
-            kind: if annotated { "annotated" } else { "lightweight" }.to_string(),
-            target: if annotated { fields[5].trim() } else { fields[4].trim() }.to_string(),
+            kind: if annotated {
+                "annotated"
+            } else {
+                "lightweight"
+            }
+            .to_string(),
+            target: if annotated {
+                fields[5].trim()
+            } else {
+                fields[4].trim()
+            }
+            .to_string(),
             tag_object: if annotated { fields[4].trim() } else { "" }.to_string(),
             tagger: fields[7].trim().to_string(),
-            tagger_email: email.trim_start_matches('<').trim_end_matches('>').to_string(),
+            tagger_email: email
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string(),
             date: fields[6].trim().to_string(),
             subject: fields[10].trim().to_string(),
             signed: fields[9].trim() == "S",
@@ -465,7 +501,9 @@ fn cap(values: Vec<String>, warnings: &mut Vec<String>, note: &str) -> Vec<Strin
     let total = values.len();
     let mut kept = values;
     kept.truncate(AFFECTED_LIMIT);
-    warnings.push(format!("{note}（共 {total} 项，仅列出前 {AFFECTED_LIMIT} 项）"));
+    warnings.push(format!(
+        "{note}（共 {total} 项，仅列出前 {AFFECTED_LIMIT} 项）"
+    ));
     kept
 }
 
@@ -501,15 +539,33 @@ fn remote_exists(root: &Path, name: &str) -> bool {
     // 只做存在性判断：一次 `git remote` 足够。
     // 早先这里是 parse_remotes(...).any(...)，那会为每个远程再起 5 个进程，
     // 而它常被夹在已经 parse 过一次的流程里，纯属重复开销。
-    lines_of(&optional(root, &["remote"])).iter().any(|item| item == name)
+    lines_of(&optional(root, &["remote"]))
+        .iter()
+        .any(|item| item == name)
 }
 
 fn local_branch_exists(root: &Path, branch: &str) -> bool {
-    succeeds(root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+    succeeds(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
 }
 
 fn tag_exists(root: &Path, tag: &str) -> bool {
-    succeeds(root, &["show-ref", "--verify", "--quiet", &format!("refs/tags/{tag}")])
+    succeeds(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/tags/{tag}"),
+        ],
+    )
 }
 
 /// 解析提交引用为完整哈希；只接受 Git 能唯一解析的引用，避免歧义传播到后续命令。
@@ -523,7 +579,12 @@ fn resolve_commit(root: &Path, raw: &str) -> Result<String, String> {
     }
     let commit = optional(
         root,
-        &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{reference}^{{commit}}"),
+        ],
     )
     .trim()
     .to_string();
@@ -552,7 +613,10 @@ fn push_target(root: &Path, remote: &str) -> String {
 /// 两者分离时用远程名探测会查错仓库 —— 要么把「推送目标其实没有这个标签」误报成冲突，
 /// 要么漏报冲突让 Git 直接拒绝推送，两种结果都让预览不可信。
 fn remote_tag_hash(root: &Path, target: &str, tag: &str) -> Result<Option<String>, String> {
-    let output = git::git_output(root, &["ls-remote", "--tags", target, &format!("refs/tags/{tag}")])?;
+    let output = git::git_output(
+        root,
+        &["ls-remote", "--tags", target, &format!("refs/tags/{tag}")],
+    )?;
     let wanted = format!("refs/tags/{tag}");
     for line in output.lines() {
         let Some((hash, reference)) = line.split_once('\t') else {
@@ -565,7 +629,6 @@ fn remote_tag_hash(root: &Path, target: &str, tag: &str) -> Result<Option<String
     }
     Ok(None)
 }
-
 
 /// 远端**全部**标签引用的哈希表，只需一次网络往返。
 /// 逐标签 `ls-remote` 会让 N 个标签产生 N 次往返，一次推送一批发布标签时界面会明显卡住。
@@ -679,7 +742,11 @@ pub fn remove_repository_remote(
             "本地缓存的远程分支引用（refs/remotes/<远程>/*）会被一并移除".to_string(),
             "与该远程绑定的 branch.<分支>.remote / branch.<分支>.merge 配置会被清除".to_string(),
         ];
-        let mut affected = cap(detail.tracking_branches.clone(), &mut warnings, "将失去上游跟踪的本地分支");
+        let mut affected = cap(
+            detail.tracking_branches.clone(),
+            &mut warnings,
+            "将失去上游跟踪的本地分支",
+        );
         let cached = cap(cached_refs, &mut warnings, "将删除的缓存远程引用");
         affected.extend(cached);
         return Ok(build_report(
@@ -741,7 +808,11 @@ pub fn rename_repository_remote(
             "跟踪该远程的本地分支上游会一起改为新名称".to_string(),
             "远端仓库本身的地址与命名不受影响，只改本地配置".to_string(),
         ];
-        let affected = cap(detail.tracking_branches.clone(), &mut warnings, "受影响分支");
+        let affected = cap(
+            detail.tracking_branches.clone(),
+            &mut warnings,
+            "受影响分支",
+        );
         return Ok(build_report(
             &root,
             "rename-remote",
@@ -783,7 +854,11 @@ pub fn set_repository_remote_url(
         .ok_or_else(|| format!("远程仓库不存在：{name}"))?;
     let (redacted_new, _) = redact_url(&url);
     let kind = if push { "push" } else { "fetch" };
-    let action = if push { "set-push-url" } else { "set-fetch-url" };
+    let action = if push {
+        "set-push-url"
+    } else {
+        "set-fetch-url"
+    };
     if !confirm {
         let mut warnings = vec![format!(
             "此后所有 {kind} 都会指向新地址；若是 push 地址，误填会把提交推到别的仓库"
@@ -804,7 +879,11 @@ pub fn set_repository_remote_url(
                 detail.tracking_branches.join(", ")
             ));
         }
-        let current = if push { &detail.push_urls } else { &detail.fetch_urls };
+        let current = if push {
+            &detail.push_urls
+        } else {
+            &detail.fetch_urls
+        };
         return Ok(build_report(
             &root,
             action,
@@ -820,7 +899,8 @@ pub fn set_repository_remote_url(
         args.push("--push");
     }
     args.extend_from_slice(&[&name, &url]);
-    git::git_output(&root, &args).map_err(|error| network_error(&format!("设置远程 {kind} 地址失败"), error))?;
+    git::git_output(&root, &args)
+        .map_err(|error| network_error(&format!("设置远程 {kind} 地址失败"), error))?;
     Ok(build_report(
         &root,
         action,
@@ -880,12 +960,12 @@ pub fn rename_repository_branch(
         .into_iter()
         .find(|(branch, _)| branch == &old_name)
         .map(|(_, upstream)| upstream);
-    let current = optional(&root, &["branch", "--show-current"]).trim().to_string();
+    let current = optional(&root, &["branch", "--show-current"])
+        .trim()
+        .to_string();
     if !confirm {
         let mut warnings = vec![
-            format!(
-                "远端分支不会随之改名：需要自行推送「{new_name}」并删除远端的「{old_name}」"
-            ),
+            format!("远端分支不会随之改名：需要自行推送「{new_name}」并删除远端的「{old_name}」"),
             "本地 reflog 与提交历史保持不变".to_string(),
         ];
         if let Some(upstream) = &upstream {
@@ -1028,7 +1108,16 @@ pub fn create_repository_annotated_tag(
     let tag = validate_tag_name(&root, tag)?;
     let message = require_message(message, "注释标签")?;
     let target = resolve_commit(&root, commit)?;
-    create_tag(&root, CreateTagKind::Annotated, &tag, &target, &message, None, force, confirm)
+    create_tag(
+        &root,
+        CreateTagKind::Annotated,
+        &tag,
+        &target,
+        &message,
+        None,
+        force,
+        confirm,
+    )
 }
 
 /// 签名标签（`git tag -s`）。缺少可用私钥时 Git 会失败，原因原样上抛；
@@ -1090,15 +1179,23 @@ fn create_tag(
         // force=true 但还没二次确认：只给出「从哪挪到哪」的预览。
         let previous = optional(
             root,
-            &["rev-parse", "--verify", "--quiet", &format!("refs/tags/{tag}^{{commit}}")],
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/tags/{tag}^{{commit}}"),
+            ],
         )
         .trim()
         .to_string();
-        let mut warnings = vec![
-            "覆盖标签只改本地引用，其他人需要手动更新；远端同名标签不会自动同步".to_string(),
-        ];
+        let mut warnings =
+            vec!["覆盖标签只改本地引用，其他人需要手动更新；远端同名标签不会自动同步".to_string()];
         if !previous.is_empty() && previous != target {
-            warnings.push(format!("标签将从 {} 移到 {}", shorten(&previous), shorten(target)));
+            warnings.push(format!(
+                "标签将从 {} 移到 {}",
+                shorten(&previous),
+                shorten(target)
+            ));
         }
         return Ok(build_report(
             root,
@@ -1169,7 +1266,8 @@ pub fn delete_repository_tag(
             warnings.push("这是签名标签，删除后本地无法再校验该签名".to_string());
         }
         if !detail.on_branch {
-            warnings.push("该标签指向的提交不在任何本地分支上，删除后对象可能被 GC 回收".to_string());
+            warnings
+                .push("该标签指向的提交不在任何本地分支上，删除后对象可能被 GC 回收".to_string());
         }
         return Ok(build_report(
             &root,
@@ -1215,12 +1313,16 @@ pub fn delete_repository_remote_tag(
         Ok(hash) => hash,
         Err(_) => {
             // 探测失败（离线 / 凭据受限）不阻断预览，但必须写明无法核实。
-            preview_warnings.push(format!("无法核实远端 {remote} 上的标签状态（网络或凭据受限）"));
+            preview_warnings.push(format!(
+                "无法核实远端 {remote} 上的标签状态（网络或凭据受限）"
+            ));
             None
         }
     };
     if remote_hash.is_none() && preview_warnings.len() == 1 {
-        preview_warnings.push(format!("远端 {remote} 上当前没有标签 {tag}，执行可能由 Git 报「无此引用」"));
+        preview_warnings.push(format!(
+            "远端 {remote} 上当前没有标签 {tag}，执行可能由 Git 报「无此引用」"
+        ));
     }
     if !confirm {
         return Ok(build_report(
@@ -1297,7 +1399,10 @@ pub fn push_repository_tags(
         Ok(remote_hashes) => {
             let local_hashes = local_tag_object_hashes(&root, &validated);
             for tag in &validated {
-                let local = local_hashes.get(tag).map(String::as_str).unwrap_or_default();
+                let local = local_hashes
+                    .get(tag)
+                    .map(String::as_str)
+                    .unwrap_or_default();
                 if let Some(remote_hash) = remote_hashes.get(tag) {
                     if !local.is_empty() && local != remote_hash {
                         conflicts.push(format!("refs/tags/{tag}"));
@@ -1337,7 +1442,10 @@ pub fn push_repository_tags(
     git::git_output_owned(&root, &args).map_err(|error| network_error("推送标签失败", error))?;
     let mut warnings = Vec::new();
     if !missing.is_empty() {
-        warnings.push(format!("这些标签在本地不存在，已跳过：{}", missing.join(", ")));
+        warnings.push(format!(
+            "这些标签在本地不存在，已跳过：{}",
+            missing.join(", ")
+        ));
     }
     if !conflicts.is_empty() {
         warnings.push(format!("已强制覆盖远端标签：{}", conflicts.join(", ")));
@@ -1429,7 +1537,9 @@ mod tests {
     }
 
     fn branch_of(root: &Path) -> String {
-        git_at(root, &["branch", "--show-current"]).trim().to_string()
+        git_at(root, &["branch", "--show-current"])
+            .trim()
+            .to_string()
     }
 
     /// 追加一次提交，返回该提交的完整哈希（用于制造标签冲突）。
@@ -1443,7 +1553,15 @@ mod tests {
     /// 把当前分支推到 bare 远端并抓回本地引用，让远程分支进入「已缓存」状态。
     fn push_and_cache_branch(env: &Sandbox, remote_name: &str) -> String {
         let branch = branch_of(&env.repo);
-        git_at(&env.repo, &["push", "--quiet", remote_name, &format!("{branch}:{branch}")]);
+        git_at(
+            &env.repo,
+            &[
+                "push",
+                "--quiet",
+                remote_name,
+                &format!("{branch}:{branch}"),
+            ],
+        );
         git_at(&env.repo, &["fetch", "--quiet", remote_name]);
         branch
     }
@@ -1468,7 +1586,12 @@ mod tests {
         let branch = branch_of(&env.repo);
         git_at(
             &env.repo,
-            &["push", "--quiet", &path_of(url), &format!("{branch}:{branch}")],
+            &[
+                "push",
+                "--quiet",
+                &path_of(url),
+                &format!("{branch}:{branch}"),
+            ],
         );
         branch
     }
@@ -1476,14 +1599,24 @@ mod tests {
     /// 从 bare 仓库**自身**读它拥有的标签引用，作为服务端事实的唯一凭据。
     /// 只看客户端 `ls-remote` 会受本地缓存与传输层缓存影响，不足以证明远端真的变了。
     fn tags_owned_by_bare(bare: &Path) -> Vec<String> {
-        lines_of(&git_at(bare, &["for-each-ref", "--format=%(refname:short)", "refs/tags"]))
+        lines_of(&git_at(
+            bare,
+            &["for-each-ref", "--format=%(refname:short)", "refs/tags"],
+        ))
     }
 
     /// bare 仓库里某标签真正指向的提交（注释标签要剥一层）。
     fn peeled_tag_commit(bare: &Path, tag: &str) -> String {
-        git_at(bare, &["rev-parse", "--verify", &format!("refs/tags/{tag}^{{commit}}")])
-            .trim()
-            .to_string()
+        git_at(
+            bare,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/tags/{tag}^{{commit}}"),
+            ],
+        )
+        .trim()
+        .to_string()
     }
 
     /// RemoteOperationReport 内嵌快照因而没有 Debug，取错误文本时用 match 而非 expect_err。
@@ -1503,9 +1636,18 @@ mod tests {
 
         // 以 - 开头会被 Git 当成选项，一律拒绝。
         for name in ["-x", " -x", "--mirror"] {
-            assert!(validate_remote_name(root, name).is_err(), "远程名 {name} 应被拒绝");
-            assert!(validate_tag_name(root, name).is_err(), "标签名 {name} 应被拒绝");
-            assert!(validate_branch_name(root, name).is_err(), "分支名 {name} 应被拒绝");
+            assert!(
+                validate_remote_name(root, name).is_err(),
+                "远程名 {name} 应被拒绝"
+            );
+            assert!(
+                validate_tag_name(root, name).is_err(),
+                "标签名 {name} 应被拒绝"
+            );
+            assert!(
+                validate_branch_name(root, name).is_err(),
+                "分支名 {name} 应被拒绝"
+            );
         }
         assert!(validate_remote_name(root, "").is_err());
         assert!(validate_remote_name(root, "origin/inner").is_err());
@@ -1513,14 +1655,26 @@ mod tests {
         assert!(validate_remote_name(root, "a\nb").is_err());
         assert!(validate_tag_name(root, "tag^{}").is_err());
         // 合法名称
-        assert_eq!(validate_remote_name(root, "origin").ok().as_deref(), Some("origin"));
-        assert_eq!(validate_tag_name(root, "v1.2.3-rc1").ok().as_deref(), Some("v1.2.3-rc1"));
+        assert_eq!(
+            validate_remote_name(root, "origin").ok().as_deref(),
+            Some("origin")
+        );
+        assert_eq!(
+            validate_tag_name(root, "v1.2.3-rc1").ok().as_deref(),
+            Some("v1.2.3-rc1")
+        );
         assert_eq!(
             validate_branch_name(root, "feature/demo").ok().as_deref(),
             Some("feature/demo")
         );
 
-        for url in ["-t", "https://ex.com/a b.git", "https://ex.com/a\nb", "", "relative/path.git"] {
+        for url in [
+            "-t",
+            "https://ex.com/a b.git",
+            "https://ex.com/a\nb",
+            "",
+            "relative/path.git",
+        ] {
             assert!(validate_remote_url(url).is_err(), "地址 {url:?} 应被拒绝");
         }
         assert!(validate_remote_url("https://example.com/a.git").is_ok());
@@ -1555,17 +1709,25 @@ mod tests {
         let raw = "remote: error: failed to push some refs to 'https://oauth2:TOKENVALUE@git.example.com/team/repo.git'";
         let safe = redact_error_text(raw);
         assert!(!safe.contains("TOKENVALUE"), "{safe}");
-        assert!(safe.contains("git.example.com/team/repo.git"), "主机与路径要保留，否则无法排障：{safe}");
+        assert!(
+            safe.contains("git.example.com/team/repo.git"),
+            "主机与路径要保留，否则无法排障：{safe}"
+        );
         assert!(safe.contains("[redacted]@"));
 
         // 查询串里的 token 同样不能外泄。
-        let query = redact_error_text("fatal: could not read from https://host/repo.git?access_key=SECRETKEY");
+        let query = redact_error_text(
+            "fatal: could not read from https://host/repo.git?access_key=SECRETKEY",
+        );
         assert!(!query.contains("SECRETKEY"), "{query}");
 
         // 普通错误文本不被改写。
         let plain = "fatal: not a git repository";
         assert_eq!(redact_error_text(plain), plain);
-        assert_eq!(network_error("推送标签失败", plain.to_string()), "推送标签失败：fatal: not a git repository");
+        assert_eq!(
+            network_error("推送标签失败", plain.to_string()),
+            "推送标签失败：fatal: not a git repository"
+        );
     }
 
     #[test]
@@ -1577,7 +1739,8 @@ mod tests {
         assert_eq!(push_target(&env.repo, "origin"), path_of(&env.remote));
 
         let push_only = extra_bare(&env, "resolved-push.git");
-        set_repository_remote_url(&path, "origin", &path_of(&push_only), true, true).expect("set push url");
+        set_repository_remote_url(&path, "origin", &path_of(&push_only), true, true)
+            .expect("set push url");
         assert_eq!(push_target(&env.repo, "origin"), path_of(&push_only));
         // 远程名本身仍解析得到 fetch 地址，二者必须区分开，否则冲突预检会查错仓库。
         assert_ne!(push_target(&env.repo, "origin"), path_of(&env.remote));
@@ -1638,7 +1801,10 @@ mod tests {
         let removed = remove_repository_remote(&path, "origin", true).expect("confirmed removal");
         assert!(removed.executed);
         assert!(removed.remotes.is_empty());
-        assert!(removed.warnings.iter().any(|warning| warning.contains(&branch)));
+        assert!(removed
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&branch)));
         assert!(config_of(&env.repo, &format!("branch.{branch}.remote")).is_empty());
         assert_eq!(list_repository_remotes(&path).expect("list").len(), 0);
     }
@@ -1652,9 +1818,13 @@ mod tests {
         set_repository_branch_upstream(&path, &branch, Some(&format!("origin/{branch}")))
             .expect("set upstream");
 
-        let preview = rename_repository_remote(&path, "origin", "upstream", false).expect("preview");
+        let preview =
+            rename_repository_remote(&path, "origin", "upstream", false).expect("preview");
         assert!(!preview.executed);
-        assert_eq!(config_of(&env.repo, &format!("branch.{branch}.remote")), "origin");
+        assert_eq!(
+            config_of(&env.repo, &format!("branch.{branch}.remote")),
+            "origin"
+        );
 
         let renamed = rename_repository_remote(&path, "origin", "upstream", true).expect("rename");
         assert!(renamed.executed);
@@ -1662,7 +1832,10 @@ mod tests {
         assert_eq!(renamed.remotes[0].name, "upstream");
         assert_eq!(renamed.remotes[0].cached_branch_count, 1);
         assert_eq!(renamed.remotes[0].tracking_branches, vec![branch.clone()]);
-        assert_eq!(config_of(&env.repo, &format!("branch.{branch}.remote")), "upstream");
+        assert_eq!(
+            config_of(&env.repo, &format!("branch.{branch}.remote")),
+            "upstream"
+        );
         assert_eq!(
             local_branch_upstreams(&env.repo)
                 .into_iter()
@@ -1682,14 +1855,23 @@ mod tests {
 
         let secret = "supersecretvalue";
         let new_url = format!("https://oauth2:{secret}@git.example.com/team/repo.git");
-        let preview = set_repository_remote_url(&path, "origin", &new_url, false, false).expect("preview");
+        let preview =
+            set_repository_remote_url(&path, "origin", &new_url, false, false).expect("preview");
         assert!(!preview.executed);
         assert!(preview.requires_confirmation);
         assert!(preview.summary.contains("[redacted]"));
-        assert!(!preview.summary.contains(secret), "返回值不得含凭据：{}", preview.summary);
-        assert_eq!(config_of(&env.repo, "remote.origin.url"), path_of(&env.remote));
+        assert!(
+            !preview.summary.contains(secret),
+            "返回值不得含凭据：{}",
+            preview.summary
+        );
+        assert_eq!(
+            config_of(&env.repo, "remote.origin.url"),
+            path_of(&env.remote)
+        );
 
-        let applied = set_repository_remote_url(&path, "origin", &new_url, false, true).expect("apply");
+        let applied =
+            set_repository_remote_url(&path, "origin", &new_url, false, true).expect("apply");
         assert!(applied.executed);
         assert_eq!(
             config_of(&env.repo, "remote.origin.url"),
@@ -1697,13 +1879,17 @@ mod tests {
             "配置里保存原始地址，展示时再脱敏"
         );
         let shown = &applied.remotes[0];
-        assert_eq!(shown.fetch_urls, vec![format!("https://[redacted]@git.example.com/team/repo.git")]);
+        assert_eq!(
+            shown.fetch_urls,
+            vec![format!("https://[redacted]@git.example.com/team/repo.git")]
+        );
         assert!(shown.credentials_redacted);
         assert!(!shown.fetch_urls.iter().any(|url| url.contains(secret)));
 
         // push 地址与 fetch 分离，同样要求二次确认。
         let push_url = format!("ssh://push@push.example.com/team/repo.git?jwt={secret}");
-        let push_preview = set_repository_remote_url(&path, "origin", &push_url, true, false).expect("push preview");
+        let push_preview = set_repository_remote_url(&path, "origin", &push_url, true, false)
+            .expect("push preview");
         assert!(!push_preview.executed);
         assert!(push_preview
             .warnings
@@ -1711,16 +1897,21 @@ mod tests {
             .any(|warning| warning.contains("push 与 fetch 将分离")));
         assert!(config_of(&env.repo, "remote.origin.pushurl").is_empty());
 
-        let push_applied = set_repository_remote_url(&path, "origin", &push_url, true, true).expect("push apply");
+        let push_applied =
+            set_repository_remote_url(&path, "origin", &push_url, true, true).expect("push apply");
         assert!(push_applied.executed);
         assert_eq!(config_of(&env.repo, "remote.origin.pushurl"), push_url);
         assert_eq!(
             push_applied.remotes[0].push_urls,
             vec!["ssh://[redacted]@push.example.com/team/repo.git?[redacted]"]
         );
-        assert!(!push_applied.remotes[0].push_urls.iter().any(|url| url.contains(secret)));
+        assert!(!push_applied.remotes[0]
+            .push_urls
+            .iter()
+            .any(|url| url.contains(secret)));
         // 已分离 push 地址后，改 fetch 的预览要提示这一点。
-        let again = set_repository_remote_url(&path, "origin", &path_of(&env.remote), false, false).expect("preview again");
+        let again = set_repository_remote_url(&path, "origin", &path_of(&env.remote), false, false)
+            .expect("preview again");
         assert!(again
             .warnings
             .iter()
@@ -1736,17 +1927,26 @@ mod tests {
         // 先把内容推进两个 bare 远端，抓取与否的差别才可观测。
         push_branch_to_url(&env, &env.remote);
         let second = extra_bare(&env, "remote-no-fetch.git");
-        git_at(&env.repo, &["push", "--quiet", &path_of(&second), "HEAD:refs/heads/seed"]);
+        git_at(
+            &env.repo,
+            &["push", "--quiet", &path_of(&second), "HEAD:refs/heads/seed"],
+        );
 
-        let added = add_repository_remote(&path, "origin", &path_of(&env.remote), true).expect("add with fetch");
+        let added = add_repository_remote(&path, "origin", &path_of(&env.remote), true)
+            .expect("add with fetch");
         assert!(added.executed);
         assert_eq!(
             added.remotes[0].cached_branch_count, 1,
             "fetch=true 应当立即把远端分支缓存到本地"
         );
-        assert!(added.warnings.is_empty(), "本地路径抓取不该失败：{:?}", added.warnings);
+        assert!(
+            added.warnings.is_empty(),
+            "本地路径抓取不该失败：{:?}",
+            added.warnings
+        );
 
-        let skipped = add_repository_remote(&path, "mirror", &path_of(&second), false).expect("add without fetch");
+        let skipped = add_repository_remote(&path, "mirror", &path_of(&second), false)
+            .expect("add without fetch");
         // 远程列表按名称排序返回，这里显式按名字取，避免依赖下标。
         let mirror = skipped
             .remotes
@@ -1759,7 +1959,10 @@ mod tests {
             .iter()
             .find(|remote| remote.name == "origin")
             .expect("origin still listed");
-        assert_eq!(origin.cached_branch_count, 1, "上一步抓来的引用不该因为新增别的远程而消失");
+        assert_eq!(
+            origin.cached_branch_count, 1,
+            "上一步抓来的引用不该因为新增别的远程而消失"
+        );
 
         // 校验失败时不得留下半截配置。
         assert!(add_repository_remote(&path, "-x", &path_of(&env.remote), false).is_err());
@@ -1775,33 +1978,56 @@ mod tests {
         push_branch_to_url(&env, &fetch_only);
 
         add_repository_remote(&path, "origin", &path_of(&fetch_only), true).expect("add remote");
-        let applied = set_repository_remote_url(&path, "origin", &path_of(&push_only), true, true).expect("set push url");
+        let applied = set_repository_remote_url(&path, "origin", &path_of(&push_only), true, true)
+            .expect("set push url");
         assert!(applied.executed);
-        assert_eq!(config_of(&env.repo, "remote.origin.url"), path_of(&fetch_only));
-        assert_eq!(config_of(&env.repo, "remote.origin.pushurl"), path_of(&push_only));
+        assert_eq!(
+            config_of(&env.repo, "remote.origin.url"),
+            path_of(&fetch_only)
+        );
+        assert_eq!(
+            config_of(&env.repo, "remote.origin.pushurl"),
+            path_of(&push_only)
+        );
 
         // 让 fetch 仓库先持有一个指向「旧提交」的 v.split（绕过模块直接推）。
         // 修复前的缺陷：推送前的冲突预检用 `ls-remote <远程名>`，走的是 fetch 地址，
         // 会把这个旧标签当成冲突，于是对「推送目标根本没有该标签」的正常推送误报成需要强推确认。
-        create_repository_annotated_tag(&path, "v.split", "HEAD", "旧提交上的标签", false, false).expect("tag old");
-        git_at(&env.repo, &["push", "--quiet", &path_of(&fetch_only), "refs/tags/v.split"]);
+        create_repository_annotated_tag(&path, "v.split", "HEAD", "旧提交上的标签", false, false)
+            .expect("tag old");
+        git_at(
+            &env.repo,
+            &[
+                "push",
+                "--quiet",
+                &path_of(&fetch_only),
+                "refs/tags/v.split",
+            ],
+        );
         let seeded = peeled_tag_commit(&fetch_only, "v.split");
 
         // 把标签移到新提交后经模块推送：必须直接执行（无误报冲突），且只写到 push 地址。
         let moved = extra_commit(&env.repo, "用于分离地址的第二个提交");
-        create_repository_annotated_tag(&path, "v.split", "HEAD", "新提交上的标签", true, true).expect("move tag");
+        create_repository_annotated_tag(&path, "v.split", "HEAD", "新提交上的标签", true, true)
+            .expect("move tag");
         let pushed = push_repository_tags(&path, "origin", &["v.split".to_string()], false, false)
             .expect("push tag through pushurl");
         assert!(
             pushed.executed,
             "推送目标上并没有同名标签，不该被误判成强推：{} / {:?}",
-            pushed.summary,
-            pushed.warnings
+            pushed.summary, pushed.warnings
         );
         assert!(!pushed.requires_confirmation);
-        assert_eq!(pushed.affected, vec!["v.split".to_string()], "成功推送的 affected 就是被推送的标签");
+        assert_eq!(
+            pushed.affected,
+            vec!["v.split".to_string()],
+            "成功推送的 affected 就是被推送的标签"
+        );
         assert!(
-            !pushed.warnings.iter().any(|warning| warning.contains("强制覆盖")),
+            !pushed
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("强制覆盖")),
             "误报冲突才会走到强推分支：{:?}",
             pushed.warnings
         );
@@ -1819,7 +2045,8 @@ mod tests {
         assert!(tags_owned_by_bare(&push_only).contains(&"v.split".to_string()));
 
         // 删除远端标签同样只能作用于 push 地址：push 侧消失，fetch 侧仍在。
-        let deleted = delete_repository_remote_tag(&path, "origin", "v.split", true).expect("delete via pushurl");
+        let deleted = delete_repository_remote_tag(&path, "origin", "v.split", true)
+            .expect("delete via pushurl");
         assert!(deleted.executed);
         assert!(
             !tags_owned_by_bare(&push_only).contains(&"v.split".to_string()),
@@ -1831,7 +2058,6 @@ mod tests {
         );
     }
 
-
     // ---------------------------------------------------------------- 分支
 
     #[test]
@@ -1842,9 +2068,11 @@ mod tests {
         let base = push_and_cache_branch(&env, "origin");
         let old = "feature/old-name";
         git_at(&env.repo, &["branch", old, "HEAD"]);
-        set_repository_branch_upstream(&path, old, Some(&format!("origin/{base}"))).expect("set upstream");
+        set_repository_branch_upstream(&path, old, Some(&format!("origin/{base}")))
+            .expect("set upstream");
 
-        let preview = rename_repository_branch(&path, old, "feature/new-name", false).expect("preview");
+        let preview =
+            rename_repository_branch(&path, old, "feature/new-name", false).expect("preview");
         assert!(!preview.executed);
         assert!(preview
             .warnings
@@ -1852,7 +2080,8 @@ mod tests {
             .any(|warning| warning.contains("远端分支不会随之改名")));
         assert!(local_branch_exists(&env.repo, old));
 
-        let renamed = rename_repository_branch(&path, old, "feature/new-name", true).expect("rename");
+        let renamed =
+            rename_repository_branch(&path, old, "feature/new-name", true).expect("rename");
         assert!(renamed.executed);
         assert!(!local_branch_exists(&env.repo, old));
         assert!(local_branch_exists(&env.repo, "feature/new-name"));
@@ -1875,7 +2104,13 @@ mod tests {
         let worktree = env.root.join("wt-in-use");
         git_at(
             &env.repo,
-            &["worktree", "add", "--quiet", &worktree.to_string_lossy(), branch],
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                &worktree.to_string_lossy(),
+                branch,
+            ],
         );
 
         let error = report_error(
@@ -1884,7 +2119,10 @@ mod tests {
         );
         assert!(error.contains("Worktree"), "{error}");
         assert!(local_branch_exists(&env.repo, branch));
-        git_at(&env.repo, &["worktree", "remove", "--force", &worktree.to_string_lossy()]);
+        git_at(
+            &env.repo,
+            &["worktree", "remove", "--force", &worktree.to_string_lossy()],
+        );
     }
 
     #[test]
@@ -1908,7 +2146,10 @@ mod tests {
         let set = set_repository_branch_upstream(&path, &branch, Some(&format!("origin/{branch}")))
             .expect("set upstream");
         assert!(set.executed);
-        assert_eq!(config_of(&env.repo, &format!("branch.{branch}.remote")), "origin");
+        assert_eq!(
+            config_of(&env.repo, &format!("branch.{branch}.remote")),
+            "origin"
+        );
         assert_eq!(
             config_of(&env.repo, &format!("branch.{branch}.merge")),
             format!("refs/heads/{branch}")
@@ -1929,8 +2170,9 @@ mod tests {
     fn annotated_tag_records_tagger_date_and_message() {
         let env = sandbox("annotated-tag");
         let path = path_of(&env.repo);
-        let created = create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "首次正式发布", false, false)
-            .expect("create annotated tag");
+        let created =
+            create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "首次正式发布", false, false)
+                .expect("create annotated tag");
         assert!(created.executed);
         let tag = created
             .tags
@@ -1942,21 +2184,30 @@ mod tests {
         assert!(!tag.tag_object.is_empty(), "注释标签必须有自己的标签对象");
         assert_eq!(tag.tagger, "Branchline Test");
         assert_eq!(tag.tagger_email, "branchline@example.com");
-        assert!(tag.date.starts_with("20"), "日期应来自打标签时间：{}", tag.date);
+        assert!(
+            tag.date.starts_with("20"),
+            "日期应来自打标签时间：{}",
+            tag.date
+        );
         assert_eq!(tag.subject, "首次正式发布");
         assert!(tag.on_branch, "标签指向的提交在分支上");
 
         // 轻量标签对比：没有标签对象、没有打标签人。
         git_at(&env.repo, &["tag", "light-1", "HEAD"]);
         let details = list_repository_tag_details(&path).expect("list details");
-        let light = details.iter().find(|item| item.name == "light-1").expect("light tag");
+        let light = details
+            .iter()
+            .find(|item| item.name == "light-1")
+            .expect("light tag");
         assert_eq!(light.kind, "lightweight");
         assert!(light.tag_object.is_empty());
         assert!(light.tagger.is_empty());
         assert!(!light.signed);
 
         // 说明缺失、重名未开覆盖时必须报错。
-        assert!(create_repository_annotated_tag(&path, "v1.1.0", "HEAD", "   ", false, false).is_err());
+        assert!(
+            create_repository_annotated_tag(&path, "v1.1.0", "HEAD", "   ", false, false).is_err()
+        );
         let duplicate = report_error(
             create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "重复", false, false),
             "重名应拒绝",
@@ -1968,11 +2219,13 @@ mod tests {
     fn force_moving_annotated_tag_needs_confirmation_and_reports_target_change() {
         let env = sandbox("tag-force");
         let path = path_of(&env.repo);
-        create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "旧位置", false, false).expect("first tag");
+        create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "旧位置", false, false)
+            .expect("first tag");
         let moved = extra_commit(&env.repo, "第二个提交");
 
         let preview =
-            create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "新位置", true, false).expect("preview force");
+            create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "新位置", true, false)
+                .expect("preview force");
         assert!(!preview.executed, "未确认时不得移动标签");
         assert!(preview.requires_confirmation);
         assert!(preview
@@ -1981,11 +2234,20 @@ mod tests {
             .any(|warning| warning.contains("从") && warning.contains("移到")));
 
         let applied =
-            create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "新位置", true, true).expect("apply force");
+            create_repository_annotated_tag(&path, "v2.0.0", "HEAD", "新位置", true, true)
+                .expect("apply force");
         assert!(applied.executed);
-        let tag = applied.tags.iter().find(|item| item.name == "v2.0.0").expect("tag");
+        let tag = applied
+            .tags
+            .iter()
+            .find(|item| item.name == "v2.0.0")
+            .expect("tag");
         // %(…:short) 是 Git 自动长度的缩写，必须是完整哈希的前缀。
-        assert!(moved.starts_with(&tag.target), "{moved} vs {:?}", tag.target);
+        assert!(
+            moved.starts_with(&tag.target),
+            "{moved} vs {:?}",
+            tag.target
+        );
         assert_eq!(tag.subject, "新位置");
     }
 
@@ -1994,8 +2256,10 @@ mod tests {
         let env = sandbox("delete-tag");
         let path = path_of(&env.repo);
         add_repository_remote(&path, "origin", &path_of(&env.remote), false).expect("add remote");
-        create_repository_annotated_tag(&path, "v3.0.0", "HEAD", "待发版", false, false).expect("create tag");
-        push_repository_tags(&path, "origin", &["v3.0.0".to_string()], false, false).expect("push tag");
+        create_repository_annotated_tag(&path, "v3.0.0", "HEAD", "待发版", false, false)
+            .expect("create tag");
+        push_repository_tags(&path, "origin", &["v3.0.0".to_string()], false, false)
+            .expect("push tag");
         assert!(remote_tag_hash(&env.repo, "origin", "v3.0.0")
             .expect("ls-remote")
             .is_some());
@@ -2024,8 +2288,10 @@ mod tests {
         let env = sandbox("push-tag");
         let path = path_of(&env.repo);
         add_repository_remote(&path, "origin", &path_of(&env.remote), false).expect("add remote");
-        create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "第一个发布", false, false).expect("tag 1");
-        create_repository_annotated_tag(&path, "v1.1.0", "HEAD", "第二个发布", false, false).expect("tag 2");
+        create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "第一个发布", false, false)
+            .expect("tag 1");
+        create_repository_annotated_tag(&path, "v1.1.0", "HEAD", "第二个发布", false, false)
+            .expect("tag 2");
 
         let pushed = push_repository_tags(
             &path,
@@ -2038,14 +2304,18 @@ mod tests {
         assert!(pushed.executed);
         assert_eq!(pushed.summary, "已推送 2 个标签到 origin");
         for tag in ["v1.0.0", "v1.1.0"] {
-            assert!(remote_tag_hash(&env.repo, "origin", tag)
-                .expect("ls-remote")
-                .is_some(), "{tag} 应在远端存在");
+            assert!(
+                remote_tag_hash(&env.repo, "origin", tag)
+                    .expect("ls-remote")
+                    .is_some(),
+                "{tag} 应在远端存在"
+            );
         }
 
         // 远端已有同名标签且对象不同：不加 force 只给预览，且远端保持不变。
         extra_commit(&env.repo, "第三个提交");
-        create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "改到别处", true, true).expect("move tag");
+        create_repository_annotated_tag(&path, "v1.0.0", "HEAD", "改到别处", true, true)
+            .expect("move tag");
         let blocked = push_repository_tags(&path, "origin", &["v1.0.0".to_string()], false, false)
             .expect("conflict preview");
         assert!(!blocked.executed);
@@ -2055,7 +2325,9 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("会被 Git 拒绝")));
-        let before = remote_tag_hash(&env.repo, "origin", "v1.0.0").expect("hash before").unwrap();
+        let before = remote_tag_hash(&env.repo, "origin", "v1.0.0")
+            .expect("hash before")
+            .unwrap();
 
         let forced = push_repository_tags(&path, "origin", &["v1.0.0".to_string()], true, true)
             .expect("force push");
@@ -2064,14 +2336,19 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("已强制覆盖")));
-        let after = remote_tag_hash(&env.repo, "origin", "v1.0.0").expect("hash after").unwrap();
+        let after = remote_tag_hash(&env.repo, "origin", "v1.0.0")
+            .expect("hash after")
+            .unwrap();
         assert_ne!(before, after, "强推应改变远端标签对象");
 
         // 不存在的标签报错，不静默成功。
-        assert!(push_repository_tags(&path, "origin", &["v9.9.9".to_string()], false, false).is_err());
+        assert!(
+            push_repository_tags(&path, "origin", &["v9.9.9".to_string()], false, false).is_err()
+        );
 
         // 删除远端标签：先预览再执行。
-        let preview = delete_repository_remote_tag(&path, "origin", "v1.1.0", false).expect("preview");
+        let preview =
+            delete_repository_remote_tag(&path, "origin", "v1.1.0", false).expect("preview");
         assert!(!preview.executed);
         assert!(preview
             .warnings
@@ -2081,7 +2358,8 @@ mod tests {
             .expect("still there")
             .is_some());
 
-        let deleted = delete_repository_remote_tag(&path, "origin", "v1.1.0", true).expect("delete remote");
+        let deleted =
+            delete_repository_remote_tag(&path, "origin", "v1.1.0", true).expect("delete remote");
         assert!(deleted.executed);
         assert!(remote_tag_hash(&env.repo, "origin", "v1.1.0")
             .expect("gone")
@@ -2112,9 +2390,11 @@ mod tests {
 
         // 只把 v.2.0.0 移到新提交，制造唯一一个远端分歧。
         extra_commit(&env.repo, "只让一个标签分歧");
-        create_repository_annotated_tag(&path, "v.2.0.0", "HEAD", "改到别处", true, true).expect("move one");
+        create_repository_annotated_tag(&path, "v.2.0.0", "HEAD", "改到别处", true, true)
+            .expect("move one");
 
-        let preview = push_repository_tags(&path, "origin", &batch, false, false).expect("conflict preview");
+        let preview =
+            push_repository_tags(&path, "origin", &batch, false, false).expect("conflict preview");
         assert!(!preview.executed);
         assert_eq!(
             preview.affected,
@@ -2122,11 +2402,15 @@ mod tests {
             "批量比对不该把没分歧的标签一起报成冲突"
         );
 
-        let forced = push_repository_tags(&path, "origin", &batch, true, true).expect("force push all");
+        let forced =
+            push_repository_tags(&path, "origin", &batch, true, true).expect("force push all");
         assert!(forced.executed);
         let owned = tags_owned_by_bare(&env.remote);
         for name in names {
-            assert!(owned.contains(&name.to_string()), "{name} 应已落到远端：{owned:?}");
+            assert!(
+                owned.contains(&name.to_string()),
+                "{name} 应已落到远端：{owned:?}"
+            );
         }
         assert_eq!(
             peeled_tag_commit(&env.remote, "v.2.0.0"),
@@ -2141,8 +2425,10 @@ mod tests {
         let path = path_of(&env.repo);
         add_repository_remote(&path, "origin", &path_of(&env.remote), false).expect("add remote");
 
-        create_repository_annotated_tag(&path, "v.serve", "HEAD", "服务端可见", false, false).expect("tag");
-        push_repository_tags(&path, "origin", &["v.serve".to_string()], false, false).expect("push");
+        create_repository_annotated_tag(&path, "v.serve", "HEAD", "服务端可见", false, false)
+            .expect("tag");
+        push_repository_tags(&path, "origin", &["v.serve".to_string()], false, false)
+            .expect("push");
         // bare 仓库自己承认收到了标签，而且是带说明的注释标签对象。
         assert_eq!(tags_owned_by_bare(&env.remote), vec!["v.serve".to_string()]);
         assert_eq!(
@@ -2151,14 +2437,16 @@ mod tests {
             "注释标签应在远端保存为 tag 对象而非轻量引用"
         );
 
-        let preview = delete_repository_remote_tag(&path, "origin", "v.serve", false).expect("preview");
+        let preview =
+            delete_repository_remote_tag(&path, "origin", "v.serve", false).expect("preview");
         assert!(!preview.executed);
         assert!(
             tags_owned_by_bare(&env.remote).contains(&"v.serve".to_string()),
             "未确认时远端标签必须原样保留"
         );
 
-        let deleted = delete_repository_remote_tag(&path, "origin", "v.serve", true).expect("delete");
+        let deleted =
+            delete_repository_remote_tag(&path, "origin", "v.serve", true).expect("delete");
         assert!(deleted.executed);
         assert!(
             tags_owned_by_bare(&env.remote).is_empty(),
@@ -2178,14 +2466,20 @@ mod tests {
         let env = sandbox("signed-tag-failure");
         let path = path_of(&env.repo);
         // 指向一个不存在的密钥：Git 会失败，并且不会留下半截标签。
-        git_at(&env.repo, &["config", "user.signingkey", "DEADBEEFDEADBEEF"]);
+        git_at(
+            &env.repo,
+            &["config", "user.signingkey", "DEADBEEFDEADBEEF"],
+        );
         git_at(&env.repo, &["config", "gpg.format", "openpgp"]);
         let error = report_error(
             create_repository_signed_tag(&path, "v-bad", "HEAD", "签名说明", None, false, false),
             "无可用私钥时签名必须失败",
         );
         assert!(error.contains("签名标签"), "{error}");
-        assert!(error.contains("GPG") || error.contains("gpg"), "错误应说明签名原因：{error}");
+        assert!(
+            error.contains("GPG") || error.contains("gpg"),
+            "错误应说明签名原因：{error}"
+        );
         assert!(!tag_exists(&env.repo, "v-bad"), "签名失败不得创建标签");
     }
 
@@ -2196,7 +2490,9 @@ mod tests {
             Ok(context) => context,
             Err(reason) => {
                 // 环境不具备签名条件时明确跳过并说明原因，绝不伪造「已签名」通过。
-                eprintln!("SKIP signed_tag_is_created_and_verifiable_when_a_key_is_available：{reason}");
+                eprintln!(
+                    "SKIP signed_tag_is_created_and_verifiable_when_a_key_is_available：{reason}"
+                );
                 drop(guard);
                 return;
             }
@@ -2206,13 +2502,27 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let env = sandbox("signed-tag-ok");
             let path = path_of(&env.repo);
-            git_at(&env.repo, &["config", "user.signingkey", &sandbox_gpg.key_id]);
+            git_at(
+                &env.repo,
+                &["config", "user.signingkey", &sandbox_gpg.key_id],
+            );
             git_at(&env.repo, &["config", "gpg.format", "openpgp"]);
-            let created =
-                create_repository_signed_tag(&path, "v-signed", "HEAD", "已签名发布", None, false, false)
-                    .expect("create signed tag");
+            let created = create_repository_signed_tag(
+                &path,
+                "v-signed",
+                "HEAD",
+                "已签名发布",
+                None,
+                false,
+                false,
+            )
+            .expect("create signed tag");
             assert!(created.executed);
-            let tag = created.tags.iter().find(|item| item.name == "v-signed").expect("tag listed");
+            let tag = created
+                .tags
+                .iter()
+                .find(|item| item.name == "v-signed")
+                .expect("tag listed");
             assert_eq!(tag.kind, "annotated", "签名标签必然是注释标签");
             assert!(tag.signed, "签名标签应被识别为已签名");
             assert!(!tag.tag_object.is_empty());
@@ -2299,7 +2609,9 @@ mod tests {
             "never",
         ])?;
         if !generated.status.success() {
-            let reason = String::from_utf8_lossy(&generated.stderr).trim().to_string();
+            let reason = String::from_utf8_lossy(&generated.stderr)
+                .trim()
+                .to_string();
             cleanup();
             return Err(format!("gpg 无法在隔离目录里生成签名密钥：{reason}"));
         }

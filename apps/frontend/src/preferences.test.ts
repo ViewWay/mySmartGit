@@ -19,6 +19,7 @@ describe('preferences', () => {
       wordWrap: false,
       showWhitespace: false,
       showTreeTab: true,
+      openProjectsOnStartup: true,
       diffFontSize: 12,
     })
   })

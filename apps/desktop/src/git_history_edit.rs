@@ -47,8 +47,14 @@ const ACTION_DROP: &str = "drop";
 const ACTION_FIXUP: &str = "fixup";
 const ACTION_SQUASH: &str = "squash";
 const ACTION_EDIT: &str = "edit";
-const ALL_ACTIONS: [&str; 6] =
-    [ACTION_PICK, ACTION_REWORD, ACTION_DROP, ACTION_FIXUP, ACTION_SQUASH, ACTION_EDIT];
+const ALL_ACTIONS: [&str; 6] = [
+    ACTION_PICK,
+    ACTION_REWORD,
+    ACTION_DROP,
+    ACTION_FIXUP,
+    ACTION_SQUASH,
+    ACTION_EDIT,
+];
 
 // ---------------------------------------------------------------------------
 // 基础工具
@@ -71,7 +77,11 @@ fn resolve_commit(root: &Path, reference: &str) -> Result<String, String> {
     }
     let commit = git::git_output_owned(
         root,
-        &["rev-parse".into(), "--verify".into(), format!("{object}^{{commit}}")],
+        &[
+            "rev-parse".into(),
+            "--verify".into(),
+            format!("{object}^{{commit}}"),
+        ],
     )?
     .trim()
     .to_string();
@@ -82,7 +92,9 @@ fn resolve_commit(root: &Path, reference: &str) -> Result<String, String> {
 }
 
 fn head_hash(root: &Path) -> Result<String, String> {
-    Ok(git::git_output(root, &["rev-parse", "HEAD"])?.trim().to_string())
+    Ok(git::git_output(root, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string())
 }
 
 fn git_dir(root: &Path) -> PathBuf {
@@ -144,7 +156,9 @@ fn script_safe_path(path: &Path) -> Result<String, String> {
 }
 
 fn is_full_hash(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) && value == value.to_ascii_lowercase()
+    value.len() == 40
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value == value.to_ascii_lowercase()
 }
 
 /// 带环境变量注入的 Git 启动器：参数数组，绝不进 shell。
@@ -166,7 +180,9 @@ fn run_git_with_env(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000_0000);
     }
-    command.output().map_err(|error| format!("无法启动 Git：{error}"))
+    command
+        .output()
+        .map_err(|error| format!("无法启动 Git：{error}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +307,9 @@ fn range_entries(
             .split_whitespace()
             .map(|value| value.to_string())
             .collect::<Vec<_>>();
-        let message = fields[7].trim_matches(|c| c == '\n' || c == '\r').to_string();
+        let message = fields[7]
+            .trim_matches(|c| c == '\n' || c == '\r')
+            .to_string();
         entries.push(HistoryEditEntry {
             hash,
             short_hash: fields[1].trim().to_string(),
@@ -352,7 +370,11 @@ fn preflight(root: &Path) -> Result<Ready, String> {
         );
     }
     let head = head_hash(root)?;
-    Ok(Ready { branch, head, path_string: root.to_string_lossy().to_string() })
+    Ok(Ready {
+        branch,
+        head,
+        path_string: root.to_string_lossy().to_string(),
+    })
 }
 
 /// 校验 base 引用：可解析为提交、且是 HEAD 的祖先、且不等于 HEAD。
@@ -361,8 +383,8 @@ fn validated_base(root: &Path, base_ref: &str, head: &str) -> Result<String, Str
     if trimmed.is_empty() {
         return Err("基点不能为空：需要一个可解析的分支/标签/提交引用".to_string());
     }
-    let base_hash = resolve_commit(root, trimmed)
-        .map_err(|error| format!("基点引用无法解析：{error}"))?;
+    let base_hash =
+        resolve_commit(root, trimmed).map_err(|error| format!("基点引用无法解析：{error}"))?;
     if base_hash == head {
         return Err("基点与 HEAD 相同，范围内没有可编辑的提交".to_string());
     }
@@ -416,8 +438,10 @@ fn validate_plan(
             actions.len()
         ));
     }
-    let known: HashMap<&str, &HistoryEditEntry> =
-        entries.iter().map(|entry| (entry.hash.as_str(), entry)).collect();
+    let known: HashMap<&str, &HistoryEditEntry> = entries
+        .iter()
+        .map(|entry| (entry.hash.as_str(), entry))
+        .collect();
     let mut used: HashSet<String> = HashSet::new();
     let mut steps: Vec<Step> = Vec::new();
     let mut dropped = 0usize;
@@ -435,10 +459,16 @@ fn validate_plan(
             return Err(format!("动作引用了非完整哈希：{}", action.hash));
         }
         let entry = known.get(hash.as_str()).ok_or_else(|| {
-            format!("动作引用的提交 {} 不在当前序列（基点..HEAD）内，或不属于同一集合", hash)
+            format!(
+                "动作引用的提交 {} 不在当前序列（基点..HEAD）内，或不属于同一集合",
+                hash
+            )
         })?;
         if !used.insert(hash.clone()) {
-            return Err(format!("提交 {} 出现多条动作：每个提交必须且只能标记一次", entry.short_hash));
+            return Err(format!(
+                "提交 {} 出现多条动作：每个提交必须且只能标记一次",
+                entry.short_hash
+            ));
         }
         let kind = action.action.trim().to_ascii_lowercase();
         if !ALL_ACTIONS.contains(&kind.as_str()) {
@@ -465,15 +495,25 @@ fn validate_plan(
                 let message = action
                     .message
                     .as_deref()
-                    .map(|value| value.trim_end_matches(|c| c == '\n' || c == '\r').to_string())
+                    .map(|value| {
+                        value
+                            .trim_end_matches(|c| c == '\n' || c == '\r')
+                            .to_string()
+                    })
                     .unwrap_or_default();
                 if message.trim().is_empty() {
-                    return Err(format!("reword 需要新消息：提交 {} 的消息不能为空", entry.short_hash));
+                    return Err(format!(
+                        "reword 需要新消息：提交 {} 的消息不能为空",
+                        entry.short_hash
+                    ));
                 }
                 has_prev_kept = true;
                 reworded += 1;
                 prev_message = Some(message.clone());
-                steps.push(Step::Reword { hash: hash.clone(), message });
+                steps.push(Step::Reword {
+                    hash: hash.clone(),
+                    message,
+                });
             }
             ACTION_FIXUP => {
                 if !has_prev_kept {
@@ -496,7 +536,11 @@ fn validate_plan(
                 let custom = action
                     .message
                     .as_deref()
-                    .map(|value| value.trim_end_matches(|c| c == '\n' || c == '\r').to_string())
+                    .map(|value| {
+                        value
+                            .trim_end_matches(|c| c == '\n' || c == '\r')
+                            .to_string()
+                    })
                     .filter(|value| !value.trim().is_empty());
                 let message = custom.unwrap_or_else(|| match &prev_message {
                     Some(previous) => {
@@ -505,13 +549,23 @@ fn validate_plan(
                     None => entry.message.clone(),
                 });
                 prev_message = Some(message.clone());
-                steps.push(Step::Squash { hash: hash.clone(), message });
+                steps.push(Step::Squash {
+                    hash: hash.clone(),
+                    message,
+                });
             }
             _ => unreachable!("kind 已通过取值校验"),
         }
     }
     let result_count = steps.len() - folded;
-    Ok(PlanData { steps, dropped, folded, reworded, edited, result_count })
+    Ok(PlanData {
+        steps,
+        dropped,
+        folded,
+        reworded,
+        edited,
+        result_count,
+    })
 }
 
 /// 把计划编译为 git-rebase-todo 文本；消息写入临时文件，exec 行只引用固定字面量
@@ -527,21 +581,28 @@ fn materialize_todo(plan: &PlanData, temp: &TempWorkspace) -> Result<String, Str
                 // 折叠必须整体在单条 exec 内完成：sequencer 在每条 todo 行之间
                 // 要求索引相对 HEAD 干净，reset --soft 与 amend 拆成两行会被拒绝。
                 lines.push(format!("pick {hash}"));
-                lines.push("exec git reset --soft HEAD~1 && git commit --amend --no-verify -C HEAD".to_string());
+                lines.push(
+                    "exec git reset --soft HEAD~1 && git commit --amend --no-verify -C HEAD"
+                        .to_string(),
+                );
             }
             Step::Reword { hash, message } => {
                 index += 1;
                 let path = temp.write_file(&format!("message-{index}.txt"), message)?;
                 let display = script_safe_path(&path)?;
                 lines.push(format!("pick {hash}"));
-                lines.push(format!("exec git commit --amend --no-verify -F '{display}'"));
+                lines.push(format!(
+                    "exec git commit --amend --no-verify -F '{display}'"
+                ));
             }
             Step::Squash { hash, message } => {
                 index += 1;
                 let path = temp.write_file(&format!("message-{index}.txt"), message)?;
                 let display = script_safe_path(&path)?;
                 lines.push(format!("pick {hash}"));
-                lines.push(format!("exec git reset --soft HEAD~1 && git commit --amend --no-verify -F '{display}'"));
+                lines.push(format!(
+                    "exec git reset --soft HEAD~1 && git commit --amend --no-verify -F '{display}'"
+                ));
             }
         }
     }
@@ -605,14 +666,21 @@ pub fn preview_history_edit_impact(
     let mut tags_on_rewritten = Vec::new();
     let refs_listing = git::git_output(
         &root,
-        &["for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads", "refs/tags"],
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname:short)",
+            "refs/heads",
+            "refs/tags",
+        ],
     )?;
     for line in refs_listing.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        let Some((object, name)) = line.split_once(' ') else { continue };
+        let Some((object, name)) = line.split_once(' ') else {
+            continue;
+        };
         if !in_range.contains(object) {
             continue;
         }
@@ -620,7 +688,16 @@ pub fn preview_history_edit_impact(
         if name == ready.branch {
             continue;
         }
-        let is_branch = git::git_output(&root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+        let is_branch = git::git_output(
+            &root,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{name}"),
+            ],
+        )
+        .is_ok();
         if is_branch {
             branches_left_behind.push(name.to_string());
         } else {
@@ -630,7 +707,12 @@ pub fn preview_history_edit_impact(
 
     let upstream = git::git_output(
         &root,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{}@{{upstream}}", ready.branch)],
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            &format!("{}@{{upstream}}", ready.branch),
+        ],
     )
     .map(|value| value.trim().to_string())
     .ok()
@@ -660,7 +742,10 @@ pub fn preview_history_edit_impact(
         );
     }
     if plan.dropped > 0 {
-        warnings.push(format!("将丢弃 {} 个提交的变更内容，此操作改写历史、不可轻易撤销", plan.dropped));
+        warnings.push(format!(
+            "将丢弃 {} 个提交的变更内容，此操作改写历史、不可轻易撤销",
+            plan.dropped
+        ));
     }
 
     let dangerous = plan.dropped > 0 || plan.folded > 0 || published;
@@ -723,7 +808,8 @@ fn run_sequence(
         let todo = materialize_todo(&plan, &temp)?;
         let todo_path = temp.write_file("git-rebase-todo", &todo)?;
         let todo_display = script_safe_path(&todo_path)?;
-        let editor_script = temp.write_script("sequence-editor", &sequence_editor_script(&todo_display))?;
+        let editor_script =
+            temp.write_script("sequence-editor", &sequence_editor_script(&todo_display))?;
         let noop_script = temp.write_script("message-editor", &noop_editor_script())?;
         let mut args: Vec<&str> = vec!["rebase", "-i"];
         match base.as_deref() {
@@ -764,7 +850,11 @@ fn run_sequence(
         // 未在进行中：要么完成，要么启动即失败（仓库未被改写）。
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let error = if error.is_empty() { "Git 命令执行失败".to_string() } else { error };
+            let error = if error.is_empty() {
+                "Git 命令执行失败".to_string()
+            } else {
+                error
+            };
             let head_now = head_hash(root).unwrap_or_default();
             return Err(if head_now == head_before {
                 format!("{action_label}启动失败，仓库未被改写：{error}")
@@ -802,7 +892,11 @@ fn run_sequence(
         })
     })();
     // 仅在确定未停在中途时清理；stopped 路径保留消息文件供 continue 重跑 exec。
-    if outcome.as_ref().map(|report| report.status == "completed").unwrap_or(true) {
+    if outcome
+        .as_ref()
+        .map(|report| report.status == "completed")
+        .unwrap_or(true)
+    {
         temp.cleanup();
     }
     outcome
@@ -835,15 +929,26 @@ pub fn reword_history_commit(
         .iter()
         .map(|entry| HistoryEditActionInput {
             hash: entry.hash.clone(),
-            action: if entry.hash == target { ACTION_REWORD.to_string() } else { ACTION_PICK.to_string() },
-            message: if entry.hash == target { Some(trimmed.to_string()) } else { None },
+            action: if entry.hash == target {
+                ACTION_REWORD.to_string()
+            } else {
+                ACTION_PICK.to_string()
+            },
+            message: if entry.hash == target {
+                Some(trimmed.to_string())
+            } else {
+                None
+            },
         })
         .collect();
     run_sequence(&root, ready, base, actions, "改写提交消息")
 }
 
 /// 删除（drop）任意单个非合并提交（EnjoyGit 右键「删除提交」语义）。
-pub fn drop_history_commit(repository_path: &str, commit: &str) -> Result<HistoryEditReport, String> {
+pub fn drop_history_commit(
+    repository_path: &str,
+    commit: &str,
+) -> Result<HistoryEditReport, String> {
     let root = git::repository_root(repository_path)?;
     let ready = preflight(&root)?;
     let target = resolve_commit(&root, commit.trim())?;
@@ -857,13 +962,20 @@ pub fn drop_history_commit(repository_path: &str, commit: &str) -> Result<Histor
     let base = parents.first().cloned();
     let entries = range_entries(&root, base.as_deref(), &ready.head)?;
     if base.is_none() && entries.len() == 1 {
-        return Err("拒绝删除仓库唯一的根提交：分支将没有任何历史（请先 revert 或改用其他基点）".to_string());
+        return Err(
+            "拒绝删除仓库唯一的根提交：分支将没有任何历史（请先 revert 或改用其他基点）"
+                .to_string(),
+        );
     }
     let actions = entries
         .iter()
         .map(|entry| HistoryEditActionInput {
             hash: entry.hash.clone(),
-            action: if entry.hash == target { ACTION_DROP.to_string() } else { ACTION_PICK.to_string() },
+            action: if entry.hash == target {
+                ACTION_DROP.to_string()
+            } else {
+                ACTION_PICK.to_string()
+            },
             message: None,
         })
         .collect();
@@ -914,11 +1026,8 @@ pub fn cherry_pick_history_commits(
     // 先旧后新：作者时间升序，其次提交时间，再次用户点选顺序——确定性排序。
     let mut keyed: Vec<(i64, i64, usize, String)> = Vec::new();
     for (index, hash) in &ordered {
-        let line = git::git_output(
-            &root,
-            &["show", "-s", "--format=%at %ct", hash],
-        )
-        .map_err(|error| format!("读取提交 {hash} 时间失败：{error}"))?;
+        let line = git::git_output(&root, &["show", "-s", "--format=%at %ct", hash])
+            .map_err(|error| format!("读取提交 {hash} 时间失败：{error}"))?;
         let mut fields = line.trim().split_whitespace();
         let author_time: i64 = fields.next().and_then(|v| v.parse().ok()).unwrap_or(0);
         let commit_time: i64 = fields.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -942,7 +1051,8 @@ pub fn cherry_pick_history_commits(
             .trim()
             .to_string();
         let before = head_hash(&root)?;
-        let result = git::cherry_pick_repository_commit_with_mainline(&ready.path_string, hash, mainline);
+        let result =
+            git::cherry_pick_repository_commit_with_mainline(&ready.path_string, hash, mainline);
         match result {
             Ok(()) => {
                 let after = head_hash(&root)?;
@@ -954,7 +1064,9 @@ pub fn cherry_pick_history_commits(
                         short_hash: short,
                         title,
                         status: "skippedEmpty".to_string(),
-                        detail: Some("该提交的变更已存在于当前历史，作为空提交自动跳过".to_string()),
+                        detail: Some(
+                            "该提交的变更已存在于当前历史，作为空提交自动跳过".to_string(),
+                        ),
                     });
                 } else {
                     applied += 1;
@@ -973,7 +1085,11 @@ pub fn cherry_pick_history_commits(
                     .map(|value| !value.trim().is_empty())
                     .unwrap_or(false);
                 let in_pick = git_dir(&root).join("CHERRY_PICK_HEAD").is_file();
-                let status = if unmerged || in_pick { "conflict" } else { "failed" };
+                let status = if unmerged || in_pick {
+                    "conflict"
+                } else {
+                    "failed"
+                };
                 if status == "conflict" {
                     stopped_at = Some(hash.clone());
                     recovery = Some(format!(
@@ -1046,8 +1162,10 @@ mod tests {
         ));
         fs::create_dir_all(&path).expect("create history-edit test repository");
         git::git_output(&path, &["init", "--initial-branch=main"]).expect("git init");
-        git::git_output(&path, &["config", "user.name", "Branchline HistoryEdit"]).expect("user name");
-        git::git_output(&path, &["config", "user.email", "history-edit@example.com"]).expect("user email");
+        git::git_output(&path, &["config", "user.name", "Branchline HistoryEdit"])
+            .expect("user name");
+        git::git_output(&path, &["config", "user.email", "history-edit@example.com"])
+            .expect("user email");
         git::git_output(&path, &["config", "commit.gpgsign", "false"]).expect("disable gpg");
         fs::write(path.join("README.md"), "base\n").expect("write file");
         git::git_output(&path, &["add", "-A"]).expect("add");
@@ -1059,7 +1177,10 @@ mod tests {
         fs::write(root.join(name), content).expect("write file");
         git::git_output(root, &["add", "-A"]).expect("add");
         git::git_output(root, &["commit", "-m", message]).expect("commit");
-        git::git_output(root, &["rev-parse", "HEAD"]).expect("head hash").trim().to_string()
+        git::git_output(root, &["rev-parse", "HEAD"])
+            .expect("head hash")
+            .trim()
+            .to_string()
     }
 
     /// 带固定作者/提交者时间的提交：批量拣选的「先旧后新」排序必须可测。
@@ -1075,12 +1196,22 @@ mod tests {
             .args(["commit", "-m", message])
             .output()
             .expect("commit with date");
-        assert!(output.status.success(), "带时间提交失败：{}", String::from_utf8_lossy(&output.stderr));
-        git::git_output(root, &["rev-parse", "HEAD"]).expect("head hash").trim().to_string()
+        assert!(
+            output.status.success(),
+            "带时间提交失败：{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        git::git_output(root, &["rev-parse", "HEAD"])
+            .expect("head hash")
+            .trim()
+            .to_string()
     }
 
     fn head(root: &Path) -> String {
-        git::git_output(root, &["rev-parse", "HEAD"]).expect("head").trim().to_string()
+        git::git_output(root, &["rev-parse", "HEAD"])
+            .expect("head")
+            .trim()
+            .to_string()
     }
 
     fn tree_of(root: &Path, rev: &str) -> String {
@@ -1092,14 +1223,11 @@ mod tests {
 
     /// 从 HEAD 向下的 subject 列表（最新在前）。
     fn subjects(root: &Path, count: usize) -> Vec<String> {
-        git::git_output(
-            root,
-            &["log", &format!("-{count}"), "--format=%s", "HEAD"],
-        )
-        .expect("log")
-        .lines()
-        .map(|line| line.to_string())
-        .collect()
+        git::git_output(root, &["log", &format!("-{count}"), "--format=%s", "HEAD"])
+            .expect("log")
+            .lines()
+            .map(|line| line.to_string())
+            .collect()
     }
 
     fn base_of(root: &Path) -> String {
@@ -1111,8 +1239,8 @@ mod tests {
     }
 
     fn entries_of(repository: &TestRepository, base_ref: &str) -> Vec<HistoryEditEntry> {
-        let sequence = load_history_edit_sequence(&repository.path_string(), base_ref)
-            .expect("load sequence");
+        let sequence =
+            load_history_edit_sequence(&repository.path_string(), base_ref).expect("load sequence");
         sequence.entries
     }
 
@@ -1127,7 +1255,11 @@ mod tests {
             .collect()
     }
 
-    fn apply(repository: &TestRepository, base_ref: &str, actions: Vec<HistoryEditActionInput>) -> Result<HistoryEditReport, String> {
+    fn apply(
+        repository: &TestRepository,
+        base_ref: &str,
+        actions: Vec<HistoryEditActionInput>,
+    ) -> Result<HistoryEditReport, String> {
         apply_history_edit_sequence(&repository.path_string(), base_ref, actions)
     }
 
@@ -1154,7 +1286,11 @@ mod tests {
         assert_eq!(report.result_count, 3);
         // 应用顺序为 todo 顺序（B, C, A）：log 最新在前 → [改动 A, 改动 C, 改动 B]。
         assert_eq!(subjects(root, 3), vec!["改动 A", "改动 C", "改动 B"]);
-        assert_eq!(tree_of(root, "HEAD"), original_tree, "不相交改动重排不应改变最终树");
+        assert_eq!(
+            tree_of(root, "HEAD"),
+            original_tree,
+            "不相交改动重排不应改变最终树"
+        );
         assert_ne!(report.head_before, report.head_after);
     }
 
@@ -1176,7 +1312,10 @@ mod tests {
         assert_eq!(report.status, "completed");
         assert_eq!(report.result_count, 2);
         assert_eq!(subjects(root, 2), vec!["改动 C", "改动 A"]);
-        assert!(!root.join("doomed.txt").exists(), "被丢弃提交的变更不应出现在结果树");
+        assert!(
+            !root.join("doomed.txt").exists(),
+            "被丢弃提交的变更不应出现在结果树"
+        );
     }
 
     #[test]
@@ -1191,8 +1330,15 @@ mod tests {
         let report = apply(&repository, &base, actions).expect("apply fixup");
         assert_eq!(report.status, "completed");
         assert_eq!(report.result_count, 1);
-        assert_eq!(subjects(root, 2), vec!["改动 A", "初始提交"], "fixup 必须保留目标提交的消息");
-        assert_eq!(fs::read_to_string(root.join("b.txt")).expect("read"), "fixup content\n");
+        assert_eq!(
+            subjects(root, 2),
+            vec!["改动 A", "初始提交"],
+            "fixup 必须保留目标提交的消息"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("b.txt")).expect("read"),
+            "fixup content\n"
+        );
     }
 
     #[test]
@@ -1206,8 +1352,13 @@ mod tests {
         actions[1].action = ACTION_SQUASH.to_string();
         let report = apply(&repository, &base, actions).expect("apply squash default");
         assert_eq!(report.result_count, 1);
-        let message = git::git_output(root, &["log", "-1", "--format=%B", "HEAD"]).expect("message");
-        assert_eq!(message.trim(), "改动 A\n\n改动 B", "缺省合并消息 = 前一条 + 本条");
+        let message =
+            git::git_output(root, &["log", "-1", "--format=%B", "HEAD"]).expect("message");
+        assert_eq!(
+            message.trim(),
+            "改动 A\n\n改动 B",
+            "缺省合并消息 = 前一条 + 本条"
+        );
         assert_eq!(fs::read_to_string(root.join("a.txt")).expect("a"), "a\n");
         assert_eq!(fs::read_to_string(root.join("b.txt")).expect("b"), "b\n");
 
@@ -1222,7 +1373,9 @@ mod tests {
         actions2[1].message = Some("打包发布".to_string());
         apply(&repository2, &base2, actions2).expect("apply squash custom");
         assert_eq!(
-            git::git_output(root2, &["log", "-1", "--format=%s", "HEAD"]).expect("subject").trim(),
+            git::git_output(root2, &["log", "-1", "--format=%s", "HEAD"])
+                .expect("subject")
+                .trim(),
             "打包发布"
         );
     }
@@ -1234,11 +1387,12 @@ mod tests {
         commit_file(root, "a.txt", "a\n", "改动 A");
         let target = commit_file(root, "b.txt", "b\n", "改动 B");
         let base = base_of(root);
-        let trees_before: Vec<String> = git::git_output(root, &["rev-list", &format!("{base}..HEAD"), "--reverse"])
-            .expect("revlist")
-            .lines()
-            .map(|line| tree_of(root, line.trim()))
-            .collect();
+        let trees_before: Vec<String> =
+            git::git_output(root, &["rev-list", &format!("{base}..HEAD"), "--reverse"])
+                .expect("revlist")
+                .lines()
+                .map(|line| tree_of(root, line.trim()))
+                .collect();
         let mut actions = plan(&entries_of(&repository, &base));
         assert!(actions.iter().any(|action| action.hash == target));
         actions[1].action = ACTION_REWORD.to_string();
@@ -1246,11 +1400,18 @@ mod tests {
         let report = apply(&repository, &base, actions).expect("apply reword");
         assert_eq!(report.status, "completed");
         assert_eq!(subjects(root, 2), vec!["改动 B（重写）", "改动 A"]);
-        let trees_after: Vec<String> = git::git_output(root, &["rev-list", &format!("{}..HEAD", report.base_hash), "--reverse"])
-            .expect("revlist")
-            .lines()
-            .map(|line| tree_of(root, line.trim()))
-            .collect();
+        let trees_after: Vec<String> = git::git_output(
+            root,
+            &[
+                "rev-list",
+                &format!("{}..HEAD", report.base_hash),
+                "--reverse",
+            ],
+        )
+        .expect("revlist")
+        .lines()
+        .map(|line| tree_of(root, line.trim()))
+        .collect();
         assert_eq!(trees_before, trees_after, "reword 不应改变任何一棵树");
     }
 
@@ -1266,7 +1427,10 @@ mod tests {
         actions[0].action = ACTION_EDIT.to_string();
         let report = apply(&repository, &base, actions).expect("apply edit stop");
         assert_eq!(report.status, "stopped");
-        assert!(in_progress_operation(root) == Some("变基"), "edit 停点后仓库应处于变基中");
+        assert!(
+            in_progress_operation(root) == Some("变基"),
+            "edit 停点后仓库应处于变基中"
+        );
         let recovery = report.recovery.expect("stopped 必须带恢复指引");
         assert!(recovery.contains("中止"), "恢复指引需说明 abort 路径");
         // 用主线可用的 abort 语义恢复：直接跑 git rebase --abort（等价于面板的「中止」）。
@@ -1292,7 +1456,10 @@ mod tests {
         let report = apply(&repository, &base, actions).expect("conflict stops");
         assert_eq!(report.status, "stopped");
         assert_eq!(in_progress_operation(root), Some("变基"));
-        assert!(report.recovery.expect("recovery").contains("继续 / 跳过 / 中止"));
+        assert!(report
+            .recovery
+            .expect("recovery")
+            .contains("继续 / 跳过 / 中止"));
         // 冲突标记结构可被检测到（未合并路径），证明停在可处置状态。
         let unmerged = git::git_output(root, &["ls-files", "--unmerged"]).expect("unmerged");
         assert!(unmerged.contains("shared.txt"));
@@ -1347,7 +1514,9 @@ mod tests {
 
         let error = apply(&repository, &base, actions).unwrap_err();
         assert!(error.contains("进行中"), "应拒绝于进行中状态：{error}");
-        let error = cherry_pick_history_commits(&repository.path_string(), vec!["HEAD".to_string()], None).unwrap_err();
+        let error =
+            cherry_pick_history_commits(&repository.path_string(), vec!["HEAD".to_string()], None)
+                .unwrap_err();
         assert!(error.contains("进行中"));
         git::git_output(root, &["cherry-pick", "--abort"]).expect("cleanup");
     }
@@ -1357,7 +1526,8 @@ mod tests {
         let repository = test_repository();
         let root = repository.path();
         commit_file(root, "a.txt", "a\n", "改动 A");
-        let error = load_history_edit_sequence(&repository.path_string(), "no/such-ref").unwrap_err();
+        let error =
+            load_history_edit_sequence(&repository.path_string(), "no/such-ref").unwrap_err();
         assert!(error.contains("基点"), "报错需面向基点引用：{error}");
 
         // 制造与 HEAD 无祖先关系的另一条根。
@@ -1393,7 +1563,10 @@ mod tests {
         foreign[0].hash = "f".repeat(40);
         assert!(apply(&repository, &base, foreign).is_err());
         assert_eq!(head(root), before);
-        assert!(in_progress_operation(root).is_none(), "校验失败不得留下任何进行中状态");
+        assert!(
+            in_progress_operation(root).is_none(),
+            "校验失败不得留下任何进行中状态"
+        );
     }
 
     #[test]
@@ -1431,7 +1604,8 @@ mod tests {
         git::git_output(root, &["checkout", "main"]).expect("back");
         git::git_output(root, &["merge", "--no-edit", "side"]).expect("merge");
         let base = base_of(root);
-        let sequence = load_history_edit_sequence(&repository.path_string(), &base).expect("load with warning");
+        let sequence = load_history_edit_sequence(&repository.path_string(), &base)
+            .expect("load with warning");
         assert!(!sequence.warnings.is_empty(), "load 应给出合并提交警告");
         assert!(sequence.entries.iter().any(|entry| entry.is_merge));
         let actions = plan(&sequence.entries);
@@ -1456,8 +1630,20 @@ mod tests {
         git::git_output(root, &["tag", "v1", &pinned]).expect("tag v1");
         // 伪造已推送状态：upstream 指向包含范围内提交的远端跟踪分支
         // （需要 remote.origin.fetch 配置，否则 Git 不承认其为远程跟踪分支）。
-        git::git_output(root, &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]).expect("cfg0");
-        git::git_output(root, &["update-ref", "refs/remotes/origin/main", &head(root)]).expect("remote ref");
+        git::git_output(
+            root,
+            &[
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ],
+        )
+        .expect("cfg0");
+        git::git_output(
+            root,
+            &["update-ref", "refs/remotes/origin/main", &head(root)],
+        )
+        .expect("remote ref");
         git::git_output(root, &["config", "branch.main.remote", "origin"]).expect("cfg1");
         git::git_output(root, &["config", "branch.main.merge", "refs/heads/main"]).expect("cfg2");
 
@@ -1465,7 +1651,8 @@ mod tests {
         let entries = entries_of(&repository, &base);
         let mut actions = plan(&entries);
         actions[2].action = ACTION_DROP.to_string();
-        let impact = preview_history_edit_impact(&repository.path_string(), &base, actions).expect("impact");
+        let impact =
+            preview_history_edit_impact(&repository.path_string(), &base, actions).expect("impact");
         assert_eq!(impact.total, 3);
         assert_eq!(impact.dropped, 1);
         assert_eq!(impact.expected_result_count, 2);
@@ -1478,10 +1665,12 @@ mod tests {
 
         // 纯 pick 重排的预览路径：不丢弃内容 → dangerous 仍可能因 published 为 true；
         // 去掉伪造的 upstream 后应为 false。
-        git::git_output(root, &["update-ref", "-d", "refs/remotes/origin/main"]).expect("drop remote ref");
+        git::git_output(root, &["update-ref", "-d", "refs/remotes/origin/main"])
+            .expect("drop remote ref");
         git::git_output(root, &["config", "--unset", "branch.main.remote"]).expect("unset1");
         git::git_output(root, &["config", "--unset", "branch.main.merge"]).expect("unset2");
-        let impact = preview_history_edit_impact(&repository.path_string(), &base, plan(&entries)).expect("impact2");
+        let impact = preview_history_edit_impact(&repository.path_string(), &base, plan(&entries))
+            .expect("impact2");
         assert!(!impact.dangerous, "无丢弃、无折叠、未发布时不应为危险");
         // 预览不落任何改动。
         assert_eq!(impact.head_before, head(root));
@@ -1503,15 +1692,22 @@ mod tests {
             .lines()
             .map(|line| tree_of(root, line.trim()))
             .collect();
-        let report = reword_history_commit(&repository.path_string(), &target, "改动 B（已改写）").expect("reword");
+        let report = reword_history_commit(&repository.path_string(), &target, "改动 B（已改写）")
+            .expect("reword");
         assert_eq!(report.status, "completed");
-        assert_eq!(subjects(root, 3), vec!["改动 C", "改动 B（已改写）", "改动 A"]);
+        assert_eq!(
+            subjects(root, 3),
+            vec!["改动 C", "改动 B（已改写）", "改动 A"]
+        );
         let trees_after: Vec<String> = git::git_output(root, &["rev-list", "HEAD", "--reverse"])
             .expect("revlist")
             .lines()
             .map(|line| tree_of(root, line.trim()))
             .collect();
-        assert_eq!(trees_before, trees_after, "改写消息不得改变任何树（含后代的相对差异）");
+        assert_eq!(
+            trees_before, trees_after,
+            "改写消息不得改变任何树（含后代的相对差异）"
+        );
         // 后代提交哈希必须已变（历史被重写）。
         assert_ne!(report.head_before, report.head_after);
     }
@@ -1539,13 +1735,16 @@ mod tests {
         let root = repository.path();
         commit_file(root, "a.txt", "a\n", "改动 A");
         let base_commit = base_of(root);
-        let report = reword_history_commit(&repository.path_string(), &base_commit, "初始提交（改写）").expect("reword root");
+        let report =
+            reword_history_commit(&repository.path_string(), &base_commit, "初始提交（改写）")
+                .expect("reword root");
         assert_eq!(report.status, "completed");
         assert_eq!(subjects(root, 2), vec!["改动 A", "初始提交（改写）"]);
         // drop 根提交且删空历史：拒绝。
         let repository2 = test_repository();
         let only_root = base_of(repository2.path());
-        let error = drop_history_commit(&repository2.path_string(), &only_root).expect_err("must refuse wiping repo");
+        let error = drop_history_commit(&repository2.path_string(), &only_root)
+            .expect_err("must refuse wiping repo");
         assert!(error.contains("根提交"), "报错需明确说明拒绝原因：{error}");
     }
 
@@ -1563,10 +1762,18 @@ mod tests {
         commit_file_at(root, "f1.txt", "one\n", "功能一", 1_700_000_100);
         commit_file_at(root, "f2.txt", "two\n", "功能二", 1_700_000_200);
         let f2 = head(root);
-        let f1 = git::git_output(root, &["rev-parse", "HEAD~1"]).expect("f1").trim().to_string();
+        let f1 = git::git_output(root, &["rev-parse", "HEAD~1"])
+            .expect("f1")
+            .trim()
+            .to_string();
         git::git_output(root, &["checkout", "-b", "target", &fork]).expect("target from fork");
 
-        let report = cherry_pick_history_commits(&repository.path_string(), vec![f2.clone(), f1.clone()], None).expect("batch");
+        let report = cherry_pick_history_commits(
+            &repository.path_string(),
+            vec![f2.clone(), f1.clone()],
+            None,
+        )
+        .expect("batch");
         assert_eq!(report.applied, 2);
         assert_eq!(report.skipped_empty, 0);
         assert!(report.stopped_at.is_none());
@@ -1587,13 +1794,25 @@ mod tests {
         let dup = commit_file_at(root, "f2.txt", "two\n", "功能二", 1_700_000_200);
         git::git_output(root, &["checkout", "-b", "target", "main"]).expect("target");
         // 先手工拣选 dup，再批量 [f1, dup]：dup 必须以 skippedEmpty 结构化跳过。
-        git::cherry_pick_repository_commit_with_mainline(&repository.path_string(), &dup, None).expect("pre-pick");
-        let f1 = git::git_output(root, &["rev-parse", "feature~1"]).expect("f1").trim().to_string();
-        let report = cherry_pick_history_commits(&repository.path_string(), vec![dup.clone(), f1.clone()], None).expect("batch with duplicate");
+        git::cherry_pick_repository_commit_with_mainline(&repository.path_string(), &dup, None)
+            .expect("pre-pick");
+        let f1 = git::git_output(root, &["rev-parse", "feature~1"])
+            .expect("f1")
+            .trim()
+            .to_string();
+        let report = cherry_pick_history_commits(
+            &repository.path_string(),
+            vec![dup.clone(), f1.clone()],
+            None,
+        )
+        .expect("batch with duplicate");
         assert_eq!(report.applied, 1);
         assert_eq!(report.skipped_empty, 1);
         assert!(report.stopped_at.is_none(), "空提交跳过不能算中断");
-        assert_eq!(subjects(root, 3).first().map(String::as_str), Some("功能一"));
+        assert_eq!(
+            subjects(root, 3).first().map(String::as_str),
+            Some("功能一")
+        );
         let statuses: Vec<(&str, &str)> = report
             .outcomes
             .iter()
@@ -1610,18 +1829,36 @@ mod tests {
         let repository = test_repository();
         let root = repository.path();
         git::git_output(root, &["checkout", "-b", "feature"]).expect("feature");
-        commit_file_at(root, "shared.txt", "base\nfeature 版本\n", "功能一", 1_700_000_100);
+        commit_file_at(
+            root,
+            "shared.txt",
+            "base\nfeature 版本\n",
+            "功能一",
+            1_700_000_100,
+        );
         let conflict_commit = commit_file_at(root, "other.txt", "o\n", "功能二", 1_700_000_200);
-        let f1 = git::git_output(root, &["rev-parse", "HEAD~1"]).expect("f1").trim().to_string();
+        let f1 = git::git_output(root, &["rev-parse", "HEAD~1"])
+            .expect("f1")
+            .trim()
+            .to_string();
         git::git_output(root, &["checkout", "-b", "target", "main"]).expect("target");
         // 让功能一在 target 上必然冲突：target 先把 shared.txt 改成不同内容。
         commit_file(root, "shared.txt", "base\ntarget 版本\n", "target 抢先");
-        let report = cherry_pick_history_commits(&repository.path_string(), vec![f1.clone(), conflict_commit.clone()], None).expect("batch stops");
+        let report = cherry_pick_history_commits(
+            &repository.path_string(),
+            vec![f1.clone(), conflict_commit.clone()],
+            None,
+        )
+        .expect("batch stops");
         assert_eq!(report.applied, 0);
         assert_eq!(report.stopped_at.as_deref(), Some(f1.as_str()));
         assert_eq!(report.outcomes.last().expect("outcome").status, "conflict");
         assert!(report.recovery.expect("recovery hint").contains("中止"));
-        assert_eq!(in_progress_operation(root), Some("拣选"), "失败必须停在可被面板处置的明确状态");
+        assert_eq!(
+            in_progress_operation(root),
+            Some("拣选"),
+            "失败必须停在可被面板处置的明确状态"
+        );
         git::git_output(root, &["cherry-pick", "--abort"]).expect("abort restores");
         assert_eq!(in_progress_operation(root), None);
     }
@@ -1633,7 +1870,8 @@ mod tests {
         commit_file(root, "a.txt", "a\n", "改动 A");
         assert!(cherry_pick_history_commits(&repository.path_string(), vec![], None).is_err());
         fs::write(root.join("a.txt"), "dirty\n").expect("dirty");
-        let error = cherry_pick_history_commits(&repository.path_string(), vec![head(root)], None).expect_err("dirty must fail");
+        let error = cherry_pick_history_commits(&repository.path_string(), vec![head(root)], None)
+            .expect_err("dirty must fail");
         assert!(error.contains("工作区"));
     }
 
@@ -1685,7 +1923,10 @@ mod tests {
         all_drop[0].action = ACTION_DROP.to_string();
         let dropped_plan = validate_plan(&entries, &all_drop).expect("all drop validates");
         assert_eq!(dropped_plan.result_count, 0);
-        assert_eq!(materialize_todo(&dropped_plan, &temp).expect("empty todo"), "");
+        assert_eq!(
+            materialize_todo(&dropped_plan, &temp).expect("empty todo"),
+            ""
+        );
         let todo = materialize_todo(&validated, &temp).expect("todo");
         assert_eq!(todo, format!("pick {}\n", entries[0].hash));
         temp.cleanup();

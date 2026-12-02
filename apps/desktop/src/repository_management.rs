@@ -5,17 +5,20 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
+    thread,
 };
 
 const README_LIMIT: usize = 1024 * 1024;
 /// 浅克隆深度上限：再深就没意义，且明显是误填（比如把提交数当深度）。
-#[allow(dead_code)] // 待 commands.rs 注册 clone_repository_with_options 后可移除
 const MAX_CLONE_DEPTH: usize = 10_000;
 
 /// 递归 / 浅克隆的开关集合。每一项都必须先过校验才进入 Git 参数数组，
 /// 前端对话框只允许布尔与数字，不存在把命令片段传进来的通道。
 #[derive(Clone, Default)]
-#[allow(dead_code)] // 待 commands.rs 注册 clone_repository_with_options 后可移除
 pub struct CloneOptions {
     /// `--recurse-submodules`：克隆父仓库的同时把子模块（含嵌套）拉到工作区。
     pub recurse_submodules: bool,
@@ -202,7 +205,6 @@ pub fn create_repository(
 ///    让深度如实生效；Windows 盘符路径不做改写，交由 Git 自己决定。
 /// 2. 递归克隆的子模块若使用 file 协议，需要为该条命令临时放开
 ///    `protocol.file.allow`（Git 自 CVE-2022-39253 起默认拒绝），由 git_submodule 统一判定。
-#[allow(dead_code)] // 待 commands.rs 注册 clone_repository_with_options 后可移除
 pub fn clone_repository(
     destination: &str,
     source: &str,
@@ -282,7 +284,6 @@ pub fn clone_repository(
 }
 
 /// 供 commands.rs 直接把布尔/数字参数转成选项结构，避免前端传对象带来的反序列化面。
-#[allow(dead_code)] // 待 commands.rs 注册 clone_repository_with_options 后可移除
 pub fn clone_options(
     recurse_submodules: bool,
     depth: Option<usize>,
@@ -413,7 +414,11 @@ pub fn scan_git_repositories(root: &str, max_depth: u32) -> Result<Vec<ScannedRe
 
 /// 深度优先下钻：当前目录命中即记入并停止下钻；未命中则继续往子目录走。
 /// 达到上限即提前停止遍历（顶层统一报超限错误）。
-fn scan_directory(directory: &std::path::Path, remaining_depth: u32, found: &mut Vec<ScannedRepository>) {
+fn scan_directory(
+    directory: &std::path::Path,
+    remaining_depth: u32,
+    found: &mut Vec<ScannedRepository>,
+) {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         // 无权限/已被删的目录静默跳过：扫描尽力而为，不因单个目录中断。
@@ -459,6 +464,204 @@ fn has_git_entry(mut entries: fs::ReadDir) -> bool {
             .map(|entry| entry.file_name() == ".git")
             .unwrap_or(false)
     })
+}
+
+// ---------------------------------------------------------------------------
+// 项目页徽标：一批仓库的轻量状态汇总
+// ---------------------------------------------------------------------------
+
+/// 单次请求最多汇总的仓库数：项目页一屏几十个足够，超出按传入顺序截断。
+pub const STATUS_SUMMARY_MAX_REPOSITORIES: usize = 200;
+/// 并发 git 子进程上限：每个仓库都要跑一次 status，过多会让磁盘与 CPU 抖动。
+const STATUS_SUMMARY_WORKERS: usize = 6;
+
+/// `git status --porcelain=v1 -b -z` 一条记录的解析结果（纯数据，便于单测）。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParsedStatus {
+    branch: String,
+    detached_head: String,
+    upstream: Option<String>,
+    ahead: Option<usize>,
+    behind: Option<usize>,
+    changed_files: usize,
+}
+
+/// 项目页一行仓库的汇总；`error` 非空表示 status 失败（目录已删、不是仓库等），
+/// 其余字段此时为默认值，前端据此显示灰态而不是误报「干净」。
+#[derive(Serialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryStatusSummary {
+    /// 仓库根的展示路径（与请求路径同一口径：`git::display_path`）。
+    pub path: String,
+    /// 仓库目录名。
+    pub name: String,
+    /// HEAD 所在分支；游离 HEAD 时为空。
+    pub branch: String,
+    /// 游离 HEAD 的短哈希；非游离时为空。
+    pub detached_head: String,
+    /// 上游分支简名（`branch...upstream` 的右半）；未设置上游时为 None。
+    pub upstream: Option<String>,
+    /// 领先 / 落后上游的提交数；无上游或未报告时为 None。
+    pub ahead: Option<usize>,
+    pub behind: Option<usize>,
+    /// 工作区变更条目数（暂存 + 未暂存 + 未跟踪，重命名按 1 条计）。
+    pub changed_files: usize,
+    pub error: Option<String>,
+}
+
+/// 解析 `## header` 行：`main...origin/main [ahead 1, behind 2]`、`## main`、
+/// `## HEAD (no branch)`、`## No commits yet on main`。
+fn parse_status_header(
+    header: &str,
+) -> (String, String, Option<String>, Option<usize>, Option<usize>) {
+    let mut rest = header;
+    if let Some(stripped) = rest.strip_prefix("No commits yet on ") {
+        rest = stripped;
+    }
+    if rest == "HEAD (no branch)" {
+        return (String::new(), String::new(), None, None, None);
+    }
+    let (names, tracking) = match rest.split_once(" [") {
+        Some((names, tracking)) => (names, Some(tracking.trim_end_matches(']'))),
+        None => (rest, None),
+    };
+    let (branch, upstream) = match names.split_once("...") {
+        Some((branch, upstream)) => (branch.to_string(), Some(upstream.to_string())),
+        None => (names.to_string(), None),
+    };
+    let mut ahead = None;
+    let mut behind = None;
+    for token in tracking.into_iter().flat_map(|text| text.split(", ")) {
+        match token.split_once(' ') {
+            Some(("ahead", count)) => ahead = count.parse().ok(),
+            Some(("behind", count)) => behind = count.parse().ok(),
+            _ => {}
+        }
+    }
+    (branch, String::new(), upstream, ahead, behind)
+}
+
+/// 解析 `git status --porcelain=v1 -b -z` 的完整输出。
+/// `-z` 下记录以 NUL 分隔；重命名/复制条目占两条记录（`XY 新路径\0旧路径`）。
+fn parse_status_output(output: &str) -> ParsedStatus {
+    let mut records = output.split('\0').filter(|record| !record.is_empty());
+    let mut parsed = ParsedStatus::default();
+    if let Some(header) = records.next() {
+        let header = header.strip_prefix("## ").unwrap_or(header);
+        let (branch, detached_head, upstream, ahead, behind) = parse_status_header(header);
+        parsed.branch = branch;
+        parsed.detached_head = detached_head;
+        parsed.upstream = upstream;
+        parsed.ahead = ahead;
+        parsed.behind = behind;
+    }
+    while let Some(record) = records.next() {
+        let bytes = record.as_bytes();
+        if bytes.len() < 3 {
+            continue;
+        }
+        parsed.changed_files += 1;
+        let renamed = matches!(bytes[0], b'R' | b'C') || matches!(bytes[1], b'R' | b'C');
+        if renamed {
+            // 跳过紧随其后的原路径记录，避免把它当成另一条变更。
+            records.next();
+        }
+    }
+    parsed
+}
+
+/// 单个仓库的状态汇总；失败时返回带 `error` 的条目而不是中断整批。
+fn repository_status_summary(path: &str) -> RepositoryStatusSummary {
+    let root = PathBuf::from(path);
+    let mut summary = RepositoryStatusSummary {
+        path: crate::git::display_path(&root),
+        name: root
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        ..RepositoryStatusSummary::default()
+    };
+    if !root.is_dir() {
+        summary.error = Some("目录不存在或已被移动".to_string());
+        return summary;
+    }
+    // --no-optional-locks：只读探测，不抢索引锁，避免与用户并发的 git 操作互斥。
+    match git::git_output(
+        &root,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-b",
+            "-z",
+            "--untracked-files=normal",
+        ],
+    ) {
+        Ok(output) => {
+            let parsed = parse_status_output(&output);
+            // 游离 HEAD：补一个短哈希让徽标有东西可显示。
+            let detached = parsed.branch.is_empty() && parsed.detached_head.is_empty();
+            summary.branch = parsed.branch;
+            summary.detached_head = parsed.detached_head;
+            summary.upstream = parsed.upstream;
+            summary.ahead = parsed.ahead;
+            summary.behind = parsed.behind;
+            summary.changed_files = parsed.changed_files;
+            if detached {
+                summary.detached_head = git::git_output(&root, &["rev-parse", "--short", "HEAD"])
+                    .map(|hash| hash.trim().to_string())
+                    .unwrap_or_default();
+            }
+        }
+        Err(error) => summary.error = Some(error),
+    }
+    summary
+}
+
+/// 并发汇总一批仓库；顺序与输入一致，去重、去空、截断到 [`STATUS_SUMMARY_MAX_REPOSITORIES`]。
+pub fn repository_status_summaries(paths: &[String]) -> Vec<RepositoryStatusSummary> {
+    let mut queue: Vec<String> = Vec::new();
+    for path in paths {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || queue.iter().any(|known| known == trimmed) {
+            continue;
+        }
+        queue.push(trimmed.to_string());
+        if queue.len() >= STATUS_SUMMARY_MAX_REPOSITORIES {
+            break;
+        }
+    }
+    let results: Mutex<Vec<Option<RepositoryStatusSummary>>> =
+        Mutex::new((0..queue.len()).map(|_| None).collect());
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..STATUS_SUMMARY_WORKERS.min(queue.len().max(1)) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                if index >= queue.len() {
+                    return;
+                }
+                let summary = repository_status_summary(&queue[index]);
+                if let Ok(mut slot) = results.lock() {
+                    slot[index] = Some(summary);
+                }
+            });
+        }
+    });
+    let slots = results.into_inner().unwrap_or_default();
+    (0..queue.len())
+        .map(|index| {
+            slots
+                .get(index)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| RepositoryStatusSummary {
+                    path: queue[index].clone(),
+                    error: Some("状态汇总未完成".to_string()),
+                    ..RepositoryStatusSummary::default()
+                })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -517,11 +720,9 @@ mod tests {
         fs::create_dir_all(&hidden).unwrap();
         git_at(&hidden, &["init", "-q"]);
 
-        let found = super::scan_git_repositories(
-            workspace.to_str().unwrap(),
-            super::SCAN_DEFAULT_DEPTH,
-        )
-        .unwrap();
+        let found =
+            super::scan_git_repositories(workspace.to_str().unwrap(), super::SCAN_DEFAULT_DEPTH)
+                .unwrap();
         let paths: Vec<&str> = found.iter().map(|repo| repo.path.as_str()).collect();
         assert_eq!(found.len(), 2, "只应命中 alpha 与 team/beta：{paths:?}");
         assert!(paths.iter().any(|path| path.ends_with("alpha")));
@@ -548,11 +749,8 @@ mod tests {
         let both = super::scan_git_repositories(workspace.to_str().unwrap(), 3).unwrap();
         assert_eq!(both.len(), 2, "深度 3 命中两层仓库");
 
-        let error = super::scan_git_repositories(
-            sandbox.0.join("missing").to_str().unwrap(),
-            3,
-        )
-        .unwrap_err();
+        let error = super::scan_git_repositories(sandbox.0.join("missing").to_str().unwrap(), 3)
+            .unwrap_err();
         assert!(error.contains("已存在的文件夹"), "{error}");
     }
 
@@ -727,7 +925,11 @@ mod tests {
         git_at(&parent, &["add", ".gitmodules", "vendor/lib"]);
         git_at(&parent, &["commit", "--quiet", "-m", "登记子模块"]);
         for index in 0..extra_commits {
-            commit_more(&parent, &format!("note{index}.md"), &format!("补充提交 {index}"));
+            commit_more(
+                &parent,
+                &format!("note{index}.md"),
+                &format!("补充提交 {index}"),
+            );
         }
         parent
     }
@@ -749,9 +951,12 @@ mod tests {
         // 子模块内容真的落地，而不是留一个空目录。
         assert!(target.join("vendor/lib/lib.md").is_file());
         assert_eq!(
-            git_at(&target.join("vendor/lib"), &["rev-parse", "--verify", "HEAD"])
-                .trim()
-                .len(),
+            git_at(
+                &target.join("vendor/lib"),
+                &["rev-parse", "--verify", "HEAD"]
+            )
+            .trim()
+            .len(),
             40
         );
         let listed =
@@ -795,7 +1000,10 @@ mod tests {
             ],
         );
         git_at(&parent, &["add", ".gitmodules"]);
-        git_at(&parent, &["commit", "--quiet", "-m", "子模块地址改为 file://"]);
+        git_at(
+            &parent,
+            &["commit", "--quiet", "-m", "子模块地址改为 file://"],
+        );
 
         let target = sandbox.0.join("浅克隆");
         clone_repository(
@@ -874,7 +1082,15 @@ mod tests {
             ],
         );
         git_at(&parent, &["add", ".gitmodules"]);
-        git_at(&parent, &["commit", "--quiet", "-m", "把子模块地址改成带凭据的不可达地址"]);
+        git_at(
+            &parent,
+            &[
+                "commit",
+                "--quiet",
+                "-m",
+                "把子模块地址改成带凭据的不可达地址",
+            ],
+        );
 
         let error = clone_repository(
             &sandbox.0.join("cred-target").to_string_lossy(),
@@ -926,7 +1142,9 @@ mod tests {
             .is_err());
         }
         // 合法分支 + --single-branch 正常克隆。
-        let branch = git_at(&parent, &["branch", "--show-current"]).trim().to_string();
+        let branch = git_at(&parent, &["branch", "--show-current"])
+            .trim()
+            .to_string();
         let ok = clone_repository(
             &sandbox.0.join("branch-ok").to_string_lossy(),
             &parent.to_string_lossy(),
@@ -946,7 +1164,10 @@ mod tests {
         let parent = parent_with_submodule(&sandbox, "dest", 0);
         for branch in ["-b", "feat branch"] {
             let error = clone_repository(
-                &sandbox.0.join(format!("bad-{}", branch.len())).to_string_lossy(),
+                &sandbox
+                    .0
+                    .join(format!("bad-{}", branch.len()))
+                    .to_string_lossy(),
                 &parent.to_string_lossy(),
                 &CloneOptions {
                     branch: Some(branch.to_string()),
@@ -974,5 +1195,124 @@ mod tests {
             fs::read_to_string(sandbox.0.join("keep.txt")).unwrap(),
             "keep"
         );
+    }
+
+    #[test]
+    fn status_header_covers_tracking_detached_and_unborn() {
+        // 常规：带上游、领先且落后。
+        let (branch, detached, upstream, ahead, behind) =
+            parse_status_header("main...origin/main [ahead 2, behind 1]");
+        assert_eq!(branch, "main");
+        assert_eq!(detached, "");
+        assert_eq!(upstream.as_deref(), Some("origin/main"));
+        assert_eq!((ahead, behind), (Some(2), Some(1)));
+        // 无上游：只有分支名。
+        let (branch, _, upstream, ahead, behind) = parse_status_header("feature/x");
+        assert_eq!(branch, "feature/x");
+        assert_eq!((upstream, ahead, behind), (None, None, None));
+        // 游离 HEAD。
+        let (branch, _, upstream, _, _) = parse_status_header("HEAD (no branch)");
+        assert_eq!((branch.as_str(), upstream), ("", None));
+        // 初始提交尚未产生的分支。
+        let (branch, _, _, _, _) = parse_status_header("No commits yet on main");
+        assert_eq!(branch, "main");
+    }
+
+    #[test]
+    fn status_output_counts_entries_and_skips_rename_source_records() {
+        let output = "## main...origin/main [ahead 1]\0 M src/a.rs\0A  src/b.rs\0?? c.txt\0R  new.rs\0old.rs\0";
+        let parsed = parse_status_output(output);
+        assert_eq!(parsed.branch, "main");
+        assert_eq!(parsed.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(parsed.ahead, Some(1));
+        assert_eq!(parsed.behind, None);
+        // 修改 + 新增 + 未跟踪 + 重命名 = 4；重命名的旧路径记录不重复计数。
+        assert_eq!(parsed.changed_files, 4);
+    }
+
+    #[test]
+    fn status_summary_reflects_worktree_changes_and_errors_for_non_repositories() {
+        let sandbox = Sandbox::new();
+        let repo = sandbox.0.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["config", "user.email", "test@example.com"],
+            vec!["config", "user.name", "Test"],
+        ] {
+            git_output(&repo, &args).unwrap();
+        }
+        fs::write(repo.join("tracked.txt"), "one\n").unwrap();
+        git_output(&repo, &["add", "."]).unwrap();
+        git_output(&repo, &["commit", "-q", "-m", "init"]).unwrap();
+        fs::write(repo.join("tracked.txt"), "two\n").unwrap();
+        fs::write(repo.join("untracked.txt"), "x\n").unwrap();
+
+        let plain = sandbox.0.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        let missing = sandbox.0.join("missing");
+        let summaries = repository_status_summaries(&[
+            repo.to_string_lossy().to_string(),
+            plain.to_string_lossy().to_string(),
+            missing.to_string_lossy().to_string(),
+            // 重复路径去重。
+            repo.to_string_lossy().to_string(),
+        ]);
+        assert_eq!(summaries.len(), 3);
+        assert_eq!(summaries[0].name, "repo");
+        assert_eq!(summaries[0].branch, "main");
+        assert_eq!(summaries[0].error, None);
+        assert_eq!(summaries[0].upstream, None);
+        assert_eq!(summaries[0].changed_files, 2);
+        assert!(summaries[1].error.is_some(), "普通目录应报错而不是显示干净");
+        assert!(summaries[2].error.is_some(), "不存在的目录应报错");
+    }
+
+    #[test]
+    fn status_summary_reports_detached_head_and_tracking_counts() {
+        let sandbox = Sandbox::new();
+        let origin = sandbox.0.join("origin");
+        let clone = sandbox.0.join("clone");
+        fs::create_dir_all(&origin).unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["config", "user.email", "test@example.com"],
+            vec!["config", "user.name", "Test"],
+        ] {
+            git_output(&origin, &args).unwrap();
+        }
+        fs::write(origin.join("file.txt"), "1\n").unwrap();
+        git_output(&origin, &["add", "."]).unwrap();
+        git_output(&origin, &["commit", "-q", "-m", "one"]).unwrap();
+        git_output(
+            &origin,
+            &[
+                "clone",
+                "-q",
+                origin.to_string_lossy().as_ref(),
+                clone.to_string_lossy().as_ref(),
+            ],
+        )
+        .unwrap();
+        fs::write(clone.join("file.txt"), "2\n").unwrap();
+        git_output(&clone, &["add", "."]).unwrap();
+        git_output(&clone, &["commit", "-q", "-m", "two"]).unwrap();
+
+        let summaries = repository_status_summaries(&[clone.to_string_lossy().to_string()]);
+        assert_eq!(summaries[0].branch, "main");
+        assert_eq!(summaries[0].upstream.as_deref(), Some("origin/main"));
+        // git 只报告非零方向：落后 0 不出现。
+        assert_eq!((summaries[0].ahead, summaries[0].behind), (Some(1), None));
+        assert_eq!(summaries[0].changed_files, 0);
+
+        git_output(&clone, &["checkout", "-q", "--detach", "HEAD"]).unwrap();
+        let summaries = repository_status_summaries(&[clone.to_string_lossy().to_string()]);
+        assert_eq!(summaries[0].branch, "");
+        assert_eq!(
+            summaries[0].detached_head.len() >= 7,
+            true,
+            "游离 HEAD 应带短哈希"
+        );
+        assert_eq!(summaries[0].upstream, None);
     }
 }

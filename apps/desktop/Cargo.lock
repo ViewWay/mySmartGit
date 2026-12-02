@@ -320,6 +320,7 @@ dependencies = [
  "gix",
  "notify-debouncer-full",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "tauri",
@@ -328,6 +329,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

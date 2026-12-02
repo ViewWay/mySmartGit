@@ -6,7 +6,7 @@ export const review = {
   'review.anonymous': 'Anonymous',
   'review.lineBadge': 'Line {{line}}',
   'review.remotePublished': 'Published',
-  'review.remoteHint': 'This thread is published to the remote; edit it on the hosting platform. Deleting only removes the local record',
+  'review.remoteHint': 'Published to the remote: replies post to the hosting platform; edit remotely and deleting only removes the local record',
   'review.replyPlaceholder': 'Reply…',
   'review.reply': 'Send reply',
   'review.markResolved': 'Mark resolved',

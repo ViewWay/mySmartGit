@@ -67,64 +67,238 @@ pub struct MenuItemSpec {
 }
 
 const ITEM_SPECS: &[MenuItemSpec] = &[
-    MenuItemSpec { id: "file.new-repository", accelerator: Some("CmdOrCtrl+N") },
-    MenuItemSpec { id: "file.open-repository", accelerator: Some("CmdOrCtrl+O") },
-    MenuItemSpec { id: "file.clone-repository", accelerator: Some("Shift+CmdOrCtrl+O") },
-    MenuItemSpec { id: "file.close-repository", accelerator: Some("Shift+CmdOrCtrl+W") },
-    MenuItemSpec { id: "app.check-updates", accelerator: None },
-    MenuItemSpec { id: "app.preferences", accelerator: Some("CmdOrCtrl+,") },
-    MenuItemSpec { id: "edit.find", accelerator: Some("CmdOrCtrl+F") },
-    MenuItemSpec { id: "edit.find-next", accelerator: Some("CmdOrCtrl+G") },
-    MenuItemSpec { id: "edit.find-previous", accelerator: Some("Shift+CmdOrCtrl+G") },
-    MenuItemSpec { id: "edit.search-repository", accelerator: Some("Alt+CmdOrCtrl+F") },
-    MenuItemSpec { id: "format.word-wrap", accelerator: None },
-    MenuItemSpec { id: "format.diff-unified", accelerator: None },
-    MenuItemSpec { id: "format.diff-split", accelerator: None },
-    MenuItemSpec { id: "format.show-whitespace", accelerator: None },
-    MenuItemSpec { id: "format.font-increase", accelerator: Some("CmdOrCtrl+=") },
-    MenuItemSpec { id: "format.font-decrease", accelerator: Some("CmdOrCtrl+-") },
-    MenuItemSpec { id: "format.font-reset", accelerator: Some("CmdOrCtrl+0") },
-    MenuItemSpec { id: "view.history", accelerator: None },
-    MenuItemSpec { id: "view.changes", accelerator: None },
-    MenuItemSpec { id: "view.stash", accelerator: None },
-    MenuItemSpec { id: "view.recovery", accelerator: None },
-    MenuItemSpec { id: "view.search", accelerator: None },
-    MenuItemSpec { id: "view.tree", accelerator: None },
-    MenuItemSpec { id: "view.compare", accelerator: None },
-    MenuItemSpec { id: "view.merge", accelerator: None },
-    MenuItemSpec { id: "view.terminal", accelerator: None },
-    MenuItemSpec { id: "view.sidebar", accelerator: Some("CmdOrCtrl+B") },
-    MenuItemSpec { id: "view.inspector", accelerator: None },
-    MenuItemSpec { id: "view.theme.light", accelerator: None },
-    MenuItemSpec { id: "view.theme.dark", accelerator: None },
-    MenuItemSpec { id: "view.language.zh", accelerator: None },
-    MenuItemSpec { id: "view.language.en", accelerator: None },
-    MenuItemSpec { id: "view.reload", accelerator: Some("CmdOrCtrl+R") },
-    MenuItemSpec { id: "repo.fetch", accelerator: Some("Shift+CmdOrCtrl+F") },
-    MenuItemSpec { id: "repo.pull", accelerator: Some("Alt+CmdOrCtrl+P") },
-    MenuItemSpec { id: "repo.push", accelerator: Some("Shift+CmdOrCtrl+P") },
-    MenuItemSpec { id: "repo.commit", accelerator: Some("CmdOrCtrl+Enter") },
-    MenuItemSpec { id: "repo.undo-last-commit", accelerator: None },
-    MenuItemSpec { id: "repo.create-branch", accelerator: None },
-    MenuItemSpec { id: "repo.stash-all", accelerator: None },
-    MenuItemSpec { id: "repo.remotes", accelerator: None },
-    MenuItemSpec { id: "repo.tags", accelerator: None },
-    MenuItemSpec { id: "repo.worktrees", accelerator: None },
-    MenuItemSpec { id: "repo.submodules", accelerator: None },
-    MenuItemSpec { id: "repo.lfs", accelerator: None },
-    MenuItemSpec { id: "repo.gitflow", accelerator: None },
-    MenuItemSpec { id: "action.merge", accelerator: None },
-    MenuItemSpec { id: "action.rebase", accelerator: None },
-    MenuItemSpec { id: "action.cherry-pick", accelerator: None },
-    MenuItemSpec { id: "action.revert", accelerator: None },
-    MenuItemSpec { id: "action.reset", accelerator: None },
-    MenuItemSpec { id: "action.continue", accelerator: None },
-    MenuItemSpec { id: "action.skip", accelerator: None },
-    MenuItemSpec { id: "action.abort", accelerator: None },
-    MenuItemSpec { id: "help.shortcuts", accelerator: None },
-    MenuItemSpec { id: "help.docs", accelerator: None },
-    MenuItemSpec { id: "help.report-issue", accelerator: None },
-    MenuItemSpec { id: "help.check-updates", accelerator: None },
+    MenuItemSpec {
+        id: "file.new-repository",
+        accelerator: Some("CmdOrCtrl+N"),
+    },
+    MenuItemSpec {
+        id: "file.open-repository",
+        accelerator: Some("CmdOrCtrl+O"),
+    },
+    MenuItemSpec {
+        id: "file.clone-repository",
+        accelerator: Some("Shift+CmdOrCtrl+O"),
+    },
+    MenuItemSpec {
+        id: "file.close-repository",
+        accelerator: Some("Shift+CmdOrCtrl+W"),
+    },
+    MenuItemSpec {
+        id: "app.check-updates",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "app.preferences",
+        accelerator: Some("CmdOrCtrl+,"),
+    },
+    MenuItemSpec {
+        id: "edit.find",
+        accelerator: Some("CmdOrCtrl+F"),
+    },
+    MenuItemSpec {
+        id: "edit.find-next",
+        accelerator: Some("CmdOrCtrl+G"),
+    },
+    MenuItemSpec {
+        id: "edit.find-previous",
+        accelerator: Some("Shift+CmdOrCtrl+G"),
+    },
+    MenuItemSpec {
+        id: "edit.search-repository",
+        accelerator: Some("Alt+CmdOrCtrl+F"),
+    },
+    MenuItemSpec {
+        id: "format.word-wrap",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "format.diff-unified",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "format.diff-split",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "format.show-whitespace",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "format.font-increase",
+        accelerator: Some("CmdOrCtrl+="),
+    },
+    MenuItemSpec {
+        id: "format.font-decrease",
+        accelerator: Some("CmdOrCtrl+-"),
+    },
+    MenuItemSpec {
+        id: "format.font-reset",
+        accelerator: Some("CmdOrCtrl+0"),
+    },
+    MenuItemSpec {
+        id: "view.history",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.changes",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.stash",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.recovery",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.search",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.tree",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.compare",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.merge",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.terminal",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.sidebar",
+        accelerator: Some("CmdOrCtrl+B"),
+    },
+    MenuItemSpec {
+        id: "view.inspector",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.theme.light",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.theme.dark",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.language.zh",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.language.en",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "view.reload",
+        accelerator: Some("CmdOrCtrl+R"),
+    },
+    MenuItemSpec {
+        id: "repo.fetch",
+        accelerator: Some("Shift+CmdOrCtrl+F"),
+    },
+    MenuItemSpec {
+        id: "repo.pull",
+        accelerator: Some("Alt+CmdOrCtrl+P"),
+    },
+    MenuItemSpec {
+        id: "repo.push",
+        accelerator: Some("Shift+CmdOrCtrl+P"),
+    },
+    MenuItemSpec {
+        id: "repo.commit",
+        accelerator: Some("CmdOrCtrl+Enter"),
+    },
+    MenuItemSpec {
+        id: "repo.undo-last-commit",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.create-branch",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.stash-all",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.remotes",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.tags",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.worktrees",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.submodules",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.lfs",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "repo.gitflow",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.merge",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.rebase",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.cherry-pick",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.revert",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.reset",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.continue",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.skip",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "action.abort",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "help.shortcuts",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "help.docs",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "help.report-issue",
+        accelerator: None,
+    },
+    MenuItemSpec {
+        id: "help.check-updates",
+        accelerator: None,
+    },
 ];
 
 #[cfg(test)]
@@ -140,7 +314,10 @@ fn accelerator_for(id: &str) -> Option<&'static str> {
 }
 
 pub fn label(labels: &BTreeMap<String, String>, key: &str, fallback: &str) -> String {
-    labels.get(key).cloned().unwrap_or_else(|| fallback.to_string())
+    labels
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 fn item_label(labels: &BTreeMap<String, String>, id: &str, fallback: &str) -> String {
@@ -189,8 +366,8 @@ fn check_item<R: Runtime, M: Manager<R>>(
     fallback: &str,
     checked: bool,
 ) -> tauri::Result<CheckMenuItem<R>> {
-    let mut builder = CheckMenuItemBuilder::with_id(id, item_label(labels, id, fallback))
-        .checked(checked);
+    let mut builder =
+        CheckMenuItemBuilder::with_id(id, item_label(labels, id, fallback)).checked(checked);
     if let Some(accelerator) = accelerator_for(id) {
         builder = builder.accelerator(accelerator);
     }
@@ -238,17 +415,42 @@ fn file_menu<R: Runtime, M: Manager<R>>(
     state: &MenuState,
 ) -> tauri::Result<Submenu<R>> {
     let builder = SubmenuBuilder::with_id(manager, "file", label(labels, "menu.file", "File"))
-        .item(&text_item(manager, labels, "file.new-repository", "New Repository…")?)
-        .item(&text_item(manager, labels, "file.open-repository", "Open Repository…")?)
-        .item(&text_item(manager, labels, "file.clone-repository", "Clone Repository…")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "file.new-repository",
+            "New Repository…",
+        )?)
+        .item(&text_item(
+            manager,
+            labels,
+            "file.open-repository",
+            "Open Repository…",
+        )?)
+        .item(&text_item(
+            manager,
+            labels,
+            "file.clone-repository",
+            "Clone Repository…",
+        )?)
         .separator()
         .item(&recent_submenu(manager, labels, state)?)
         .separator()
-        .item(&text_item(manager, labels, "file.close-repository", "Close Repository")?);
+        .item(&text_item(
+            manager,
+            labels,
+            "file.close-repository",
+            "Close Repository",
+        )?);
     #[cfg(not(target_os = "macos"))]
     let builder = builder
         .separator()
-        .item(&text_item(manager, labels, "app.preferences", "Preferences…")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "app.preferences",
+            "Preferences…",
+        )?)
         .separator()
         .item(&PredefinedMenuItem::quit(
             manager,
@@ -290,7 +492,12 @@ fn edit_menu<R: Runtime, M: Manager<R>>(
         .separator()
         .item(&text_item(manager, labels, "edit.find", "Find…")?)
         .item(&text_item(manager, labels, "edit.find-next", "Find Next")?)
-        .item(&text_item(manager, labels, "edit.find-previous", "Find Previous")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "edit.find-previous",
+            "Find Previous",
+        )?)
         .item(&text_item(
             manager,
             labels,
@@ -362,22 +569,26 @@ fn theme_submenu<R: Runtime, M: Manager<R>>(
     labels: &BTreeMap<String, String>,
     state: &MenuState,
 ) -> tauri::Result<Submenu<R>> {
-    SubmenuBuilder::with_id(manager, "view.theme", label(labels, "menu.view.theme", "Theme"))
-        .item(&check_item(
-            manager,
-            labels,
-            "view.theme.light",
-            "Light",
-            state.theme == "light",
-        )?)
-        .item(&check_item(
-            manager,
-            labels,
-            "view.theme.dark",
-            "Dark",
-            state.theme == "dark",
-        )?)
-        .build()
+    SubmenuBuilder::with_id(
+        manager,
+        "view.theme",
+        label(labels, "menu.view.theme", "Theme"),
+    )
+    .item(&check_item(
+        manager,
+        labels,
+        "view.theme.light",
+        "Light",
+        state.theme == "light",
+    )?)
+    .item(&check_item(
+        manager,
+        labels,
+        "view.theme.dark",
+        "Dark",
+        state.theme == "dark",
+    )?)
+    .build()
 }
 
 fn language_submenu<R: Runtime, M: Manager<R>>(
@@ -481,7 +692,12 @@ fn repository_menu<R: Runtime, M: Manager<R>>(
     .item(&text_item(manager, labels, "repo.remotes", "Remotes…")?)
     .item(&text_item(manager, labels, "repo.tags", "Tags…")?)
     .item(&text_item(manager, labels, "repo.worktrees", "Worktrees…")?)
-    .item(&text_item(manager, labels, "repo.submodules", "Submodules…")?)
+    .item(&text_item(
+        manager,
+        labels,
+        "repo.submodules",
+        "Submodules…",
+    )?)
     .item(&text_item(manager, labels, "repo.lfs", "Git LFS…")?)
     .item(&text_item(manager, labels, "repo.gitflow", "Gitflow…")?)
     .build()
@@ -494,7 +710,12 @@ fn actions_menu<R: Runtime, M: Manager<R>>(
     SubmenuBuilder::with_id(manager, "actions", label(labels, "menu.actions", "Actions"))
         .item(&text_item(manager, labels, "action.merge", "Merge…")?)
         .item(&text_item(manager, labels, "action.rebase", "Rebase…")?)
-        .item(&text_item(manager, labels, "action.cherry-pick", "Cherry-pick…")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "action.cherry-pick",
+            "Cherry-pick…",
+        )?)
         .item(&text_item(manager, labels, "action.revert", "Revert…")?)
         .item(&text_item(manager, labels, "action.reset", "Reset…")?)
         .separator()
@@ -504,8 +725,18 @@ fn actions_menu<R: Runtime, M: Manager<R>>(
             "action.continue",
             "Continue Operation",
         )?)
-        .item(&text_item(manager, labels, "action.skip", "Skip Operation")?)
-        .item(&text_item(manager, labels, "action.abort", "Abort Operation")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "action.skip",
+            "Skip Operation",
+        )?)
+        .item(&text_item(
+            manager,
+            labels,
+            "action.abort",
+            "Abort Operation",
+        )?)
         .build()
 }
 
@@ -549,7 +780,12 @@ fn app_menu<R: Runtime, M: Manager<R>>(
             "Check for Updates…",
         )?)
         .separator()
-        .item(&text_item(manager, labels, "app.preferences", "Preferences…")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "app.preferences",
+            "Preferences…",
+        )?)
         .separator()
         .item(&PredefinedMenuItem::services(
             manager,
@@ -588,7 +824,12 @@ fn help_menu<R: Runtime, M: Manager<R>>(
             "Keyboard Shortcuts",
         )?)
         .item(&text_item(manager, labels, "help.docs", "Documentation")?)
-        .item(&text_item(manager, labels, "help.report-issue", "Report an Issue")?)
+        .item(&text_item(
+            manager,
+            labels,
+            "help.report-issue",
+            "Report an Issue",
+        )?)
         .separator()
         .item(&text_item(
             manager,
@@ -597,13 +838,11 @@ fn help_menu<R: Runtime, M: Manager<R>>(
             "Check for Updates…",
         )?);
     #[cfg(not(target_os = "macos"))]
-    let builder = builder
-        .separator()
-        .item(&PredefinedMenuItem::about(
-            manager,
-            Some(label(labels, "menu.help.about", "About Branchline").as_str()),
-            Some(about_metadata(manager)),
-        )?);
+    let builder = builder.separator().item(&PredefinedMenuItem::about(
+        manager,
+        Some(label(labels, "menu.help.about", "About Branchline").as_str()),
+        Some(about_metadata(manager)),
+    )?);
     builder.build()
 }
 
@@ -706,8 +945,7 @@ pub fn sync_menu_state(
     state: MenuState,
 ) -> Result<(), String> {
     let mut guard = runtime.lock().map_err(|error| error.to_string())?;
-    let rebuild =
-        state.language != guard.state.language || state.recent != guard.state.recent;
+    let rebuild = state.language != guard.state.language || state.recent != guard.state.recent;
     guard.state = state.clone();
     if rebuild {
         let menu =
@@ -748,10 +986,19 @@ mod tests {
     #[test]
     fn required_items_follow_repository_state() {
         let empty = MenuState::default();
-        let open = MenuState { has_repository: true, ..MenuState::default() };
+        let open = MenuState {
+            has_repository: true,
+            ..MenuState::default()
+        };
         assert!(!enabled_for("repo.fetch", &empty));
         assert!(enabled_for("repo.fetch", &open));
         assert!(!enabled_for("action.abort", &open));
-        assert!(enabled_for("action.abort", &MenuState { operation: true, ..open.clone() }));
+        assert!(enabled_for(
+            "action.abort",
+            &MenuState {
+                operation: true,
+                ..open.clone()
+            }
+        ));
     }
 }

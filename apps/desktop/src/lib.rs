@@ -5,17 +5,17 @@ mod git_ai;
 mod git_credentials;
 mod git_flow;
 mod git_gix;
+mod git_history_edit;
 mod git_hosting;
 mod git_lfs;
-mod git_terminal;
 mod git_media;
-mod git_tree;
-mod git_remote;
 mod git_recovery;
+mod git_remote;
 mod git_review;
-mod git_history_edit;
 mod git_search;
 mod git_submodule;
+mod git_terminal;
+mod git_tree;
 mod menu;
 mod models;
 mod repository_management;
@@ -39,7 +39,9 @@ pub fn run() {
             }
             app.manage(std::sync::Mutex::new(runtime));
             // 仓库层服务：打开仓库生命周期、三类缓存与文件监听（repository_service.rs）。
-            app.manage(repository_service::RepositoryServiceState::new(app.handle().clone()));
+            app.manage(repository_service::RepositoryServiceState::new(
+                app.handle().clone(),
+            ));
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -52,6 +54,7 @@ pub fn run() {
             commands::create_repository,
             commands::scan_git_repositories,
             commands::open_repository_in_vscode,
+            commands::repository_status_summaries,
             commands::load_git_user_config,
             commands::update_git_user_config,
             commands::update_repository_commit_template,
@@ -81,7 +84,6 @@ pub fn run() {
             commands::resolve_conflict_file,
             commands::resolve_conflict_block,
             commands::launch_conflict_mergetool,
-            commands::load_file_history,
             commands::load_file_commit_diff,
             commands::load_file_blame,
             commands::load_line_history,
@@ -225,6 +227,7 @@ pub fn run() {
             crate::git_hosting::load_hosting_pull_request,
             crate::git_hosting::fetch_hosting_review_comments,
             crate::git_hosting::publish_hosting_review,
+            crate::git_hosting::publish_hosting_review_reply,
             // 子项目 B1 本地行级审查评论（Gerrit 式）
             crate::git_review::list_review_threads,
             crate::git_review::upsert_review_thread,

@@ -68,6 +68,19 @@ pub async fn scan_git_repositories(
         .map_err(|error| task_error("扫描仓库", error))?
 }
 
+/// 项目页徽标：一批仓库的轻量状态汇总（分支 / 领先落后 / 变更条数），
+/// 后端限并发执行，失败的仓库单独带 error 返回而不中断整批。
+#[tauri::command]
+pub async fn repository_status_summaries(
+    paths: Vec<String>,
+) -> Result<Vec<crate::repository_management::RepositoryStatusSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::repository_management::repository_status_summaries(&paths)
+    })
+    .await
+    .map_err(|error| task_error("汇总仓库状态", error))
+}
+
 #[tauri::command]
 pub async fn open_repository_in_vscode(repository_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -532,18 +545,6 @@ pub async fn launch_conflict_mergetool(
     })
     .await
     .map_err(|error| task_error("打开外部合并工具", error))?
-}
-
-#[tauri::command]
-pub async fn load_file_history(
-    repository_path: String,
-    file_path: String,
-) -> Result<Vec<FileHistoryEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        git::load_file_history(&repository_path, &file_path)
-    })
-    .await
-    .map_err(|error| task_error("读取文件历史", error))?
 }
 
 #[tauri::command]

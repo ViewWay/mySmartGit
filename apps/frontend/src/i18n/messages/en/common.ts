@@ -4,6 +4,7 @@ export const common = {
   'common.refresh': 'Refresh',
   'common.close': 'Close',
   'common.cancel': 'Cancel',
+  'common.back': 'Back',
   'common.confirm': 'Confirm',
   'common.save': 'Save',
   'common.delete': 'Delete',

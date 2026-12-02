@@ -91,12 +91,13 @@ describe('替换前置校验', () => {
     expect(validateReplaceForm({ ...defaultReplaceForm(), pattern: 'a' }, preview(), zhT)).toBeNull()
   })
 
-  it('正则回填捕获组与换行替换都在客户端先挡住，理由与后端一致', () => {
+  it('换行替换在客户端先挡住；正则捕获组引用放行交给后端回填', () => {
     const base = { ...defaultReplaceForm(), pattern: 'a', regex: true }
-    expect(validateReplaceForm({ ...base, replacement: 'x$1' }, preview(), zhT)).toContain('捕获组')
-    expect(validateReplaceForm({ ...base, replacement: 'x\\2' }, preview(), zhT)).toContain('捕获组')
+    // 捕获组引用由后端 Rust 正则引擎回填，客户端不再拦截（引用不存在的分组由后端报错）。
+    expect(validateReplaceForm({ ...base, replacement: 'x$1' }, preview(), zhT)).toBeNull()
+    expect(validateReplaceForm({ ...base, replacement: 'x\\2' }, preview(), zhT)).toBeNull()
     expect(validateReplaceForm({ ...base, replacement: '第一行\n第二行' }, preview(), zhT)).toContain('换行')
-    // 固定字符串模式下的 $1 没有回填语义，不该被误杀。
+    // 固定字符串模式下的 $1 没有回填语义，照常放行。
     expect(validateReplaceForm({ ...base, regex: false, replacement: 'x$1' }, preview(), zhT)).toBeNull()
   })
 })

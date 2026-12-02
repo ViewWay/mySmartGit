@@ -72,7 +72,6 @@ export const tools = {
   'search.deepIdleHint': 'Enter a keyword to start. Deep search reads repository history directly, independent of how many commits the graph has loaded.',
   'search.noCommitHits': 'No matching commits.',
   'search.replaceFindRequired': 'Enter the text to find',
-  'search.regexBackrefUnsupported': 'Regex replacement cannot use capture group references (like $1, \\1); use a fixed string or edit files in the editor',
   'search.replaceNoNewlines': 'The replacement text cannot contain line breaks; use the built-in editor to edit line by line',
   'search.previewFirst': 'Preview the hit scope first',
   'search.previewTruncatedReplace': 'The preview hit the limit; narrow the path scope before replacing',

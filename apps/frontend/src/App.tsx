@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { abortRepositoryOperation, applyRepositoryStash, cancelRepositoryFetch, cancelRepositoryHistoryStream, cherryPickRepositoryCommit, continueRepositoryOperation, createRepositoryBranch, createRepositoryStash, createRepositoryTag, deleteBranchPrefix, deleteRepositoryBranch, dropRepositoryStash, isTauriRuntime, loadFileCommitDiff, loadImageFileDiff, loadGitUserConfig, loadRepository, loadRepositoryHistoryNextPage, loadRepositoryCommitFiles, loadRepositoryCommitStats, loadRepositoryFileDiff, loadRepositoryStashFileDiff, loadRepositoryStashFiles, mergeRepositoryReference, openRevisionFileExternally, previewBranchPrefix, pullRepositoryBranch, pushRepository, pushRepositoryWithLease, rebaseRepositoryOnto, resetRepositoryToCommit, revertRepositoryCommit, skipRepositoryOperation, startRepositoryHistoryStream, switchRepositoryBranch, undoLastCommit, type RepositoryCommitStats, type RepositoryFile, type RepositorySnapshot } from './repository'
+import { abortRepositoryOperation, applyRepositoryStash, cancelRepositoryFetch, cancelRepositoryHistoryStream, cherryPickRepositoryCommit, continueRepositoryOperation, createRepositoryBranch, createRepositoryStash, createRepositoryTag, deleteBranchPrefix, deleteRepositoryBranch, discardRepositoryFiles, dropRepositoryStash, isTauriRuntime, loadFileCommitDiff, loadImageFileDiff, loadGitUserConfig, loadRepository, loadRepositoryHistoryNextPage, loadRepositoryCommitFiles, loadRepositoryCommitStats, loadRepositoryFileDiff, loadRepositoryStashFileDiff, loadRepositoryStashFiles, mergeRepositoryReference, openRevisionFileExternally, previewBranchPrefix, pullRepositoryBranch, pushRepository, pushRepositoryWithLease, rebaseRepositoryOnto, resetRepositoryToCommit, revertRepositoryCommit, skipRepositoryOperation, stageRepositoryFiles, startRepositoryHistoryStream, switchRepositoryBranch, undoLastCommit, type RepositoryCommitStats, type RepositoryFile, type RepositorySnapshot } from './repository'
 import { ContextMenu } from './components/ContextMenu'
 import { Button } from './components/Button'
 import { CompactSelect } from './components/CompactSelect'
@@ -18,7 +18,7 @@ import { MergeQueuePanel } from './features/merge/MergeQueuePanel'
 import { RepositoryStructurePanel, type StructureView } from './features/repository/RepositoryStructurePanel'
 import { RemotePanel } from './features/remote/RemotePanel'
 import { RepositoryStructureTree } from './features/repository/RepositoryStructureTree'
-import { RepositoryManagerPage } from './features/repository/RepositoryManagerPage'
+import { ProjectsPage } from './features/projects/ProjectsPage'
 import type { FavoriteRepository } from './features/repository/repositorySwitcher'
 import { RepositoryQuickSwitcher } from './features/repository/RepositoryQuickSwitcher'
 import { resolveRepositoryStructureSelection, type RepositoryStructureSelection } from './features/repository/repositoryTree'
@@ -34,10 +34,11 @@ import { CredentialsPanel } from './features/credentials/CredentialsPanel'
 import { HostingPanel } from './features/hosting/HostingPanel'
 import { TerminalPanel } from './features/terminal/TerminalPanel'
 import { PreferencesDialog, type PreferencesPage } from './features/preferences/PreferencesDialog'
+import { SHORTCUT_ENTRIES } from './features/preferences/shortcuts'
 import { useI18n } from './i18n'
 import { buildMenuLabels, menuActionHandlers, menuRecentIndex } from './menu/menuBridge'
 import { useNativeMenu, type NativeMenuState } from './menu/useNativeMenu'
-import { setPreference, usePreferences, type ThemePreference } from './preferences'
+import { getPreferences, setPreference, usePreferences, type ThemePreference } from './preferences'
 import { RebaseDialog } from './features/operation/RebaseDialog'
 import { CherryPickDialog } from './features/operation/CherryPickDialog'
 import { buildCommitGraphLayout, lanePosition, type CommitGraphRow } from './features/graph/commitGraphLayout'
@@ -48,30 +49,29 @@ import { createWorkingTreeCommit, resolveWorkingTreeParent, WORKING_TREE_COMMIT_
 import { HISTORY_PAGE_SIZE, HISTORY_PREFETCH_ROWS } from './features/history/historyDepth'
 import { formatLocalDateTime } from './dateTime'
 import { isBooleanRecord, usePersistentState } from './persistentState'
-import { DEFAULT_HISTORY_COLUMN_WIDTHS, DEFAULT_HISTORY_VISIBLE_COLUMNS, isHistoryColumnWidths, isHistoryVisibleColumns } from './features/history/historyColumns'
+import { DEFAULT_HISTORY_VISIBLE_COLUMNS, isHistoryVisibleColumns, type HistoryVisibleColumns } from './features/history/historyColumns'
 import { committerInitials, committerName, isHistoryCommitVisibleOnSelectedBranches, matchesCommitterFilter, reachableHistoryCommitIds, toggleFilterValue, unloadedHistoryBranches } from './features/history/historyFilters'
 import { acquireOperationLock, releaseOperationLock } from './features/operation/operationLock'
 import { useReviewThreads } from './features/review/useReviewThreads'
 import {
   Archive,
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
-  Bell,
+  ArrowUp,
   Box,
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
+  ChevronsDown,
   CircleDot,
   Clock3,
   Cloud,
   CloudDownload,
-  CloudUpload,
-  Code2,
-  Command,
   Copy,
   CornerDownLeft,
   Download,
+  Ellipsis,
   FileDiff,
   FileText,
   FolderGit2,
@@ -85,8 +85,6 @@ import {
   GitPullRequest,
   History,
   KeyRound,
-  Languages,
-  LayoutGrid,
   List,
   ListFilter,
   ListTodo,
@@ -101,17 +99,17 @@ import {
   Search,
   FolderTree,
   Settings2,
+  SlidersHorizontal,
   SquareTerminal,
-  Sun,
-  Moon,
   Tag,
-  TimerReset,
   TerminalSquare,
   Undo2,
   Trash2,
-  Wrench,
   X,
 } from 'lucide-react'
+
+// macOS 的红绿灯由系统 Overlay 标题栏渲染，侧栏/标题栏要为它预留左侧空间。
+const isMacPlatform = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
 
 type Commit = {
   id: string
@@ -218,79 +216,49 @@ function formatCommitListTime(commit: Commit) {
   return value.getFullYear() === new Date().getFullYear() ? `${date} ${time}` : `${value.getFullYear()}-${date} ${time}`
 }
 
-function BranchTree({ branches, remoteBranches = [], branchTracking = {}, worktreeBranches = {}, currentBranch, onCreateBranch, onDeletePrefix, onJumpBranch, onSwitchBranch, onPullBranch, onMergeBranch, onDeleteBranch, onCopyBranch }: { branches: string[]; remoteBranches?: string[]; branchTracking?: Record<string, { upstream?: string; ahead: number; behind: number }>; worktreeBranches?: Record<string, string>; currentBranch?: string; onCreateBranch: (prefix?: string) => void; onDeletePrefix: (prefix: string) => void; onJumpBranch: (branch: string) => void; onSwitchBranch: (branch: string) => void; onPullBranch: (branch: string) => void; onMergeBranch: (branch: string) => void; onDeleteBranch: (branch: string) => void; onCopyBranch: (branch: string) => void }) {
+function BranchList({ branches, remoteBranches = [], branchTracking = {}, currentBranch, onCreateBranch, onDeletePrefix, onJumpBranch, onSwitchBranch, onPullBranch, onMergeBranch, onDeleteBranch, onCopyBranch }: { branches: string[]; remoteBranches?: string[]; branchTracking?: Record<string, { upstream?: string; ahead: number; behind: number }>; currentBranch?: string; onCreateBranch: (prefix?: string) => void; onDeletePrefix: (prefix: string) => void; onJumpBranch: (branch: string) => void; onSwitchBranch: (branch: string) => void; onPullBranch: (branch: string) => void; onMergeBranch: (branch: string) => void; onDeleteBranch: (branch: string) => void; onCopyBranch: (branch: string) => void }) {
   const { t } = useI18n()
-  const [open, setOpen] = usePersistentState('branchline.branchTreeOpen.v1', { local: true, feat: true, fix: true, remote: false }, isBooleanRecord)
   const [contextBranch, setContextBranch] = useState<{ branch: string; x: number; y: number } | null>(null)
-  const [contextPrefix, setContextPrefix] = useState<{ prefix: string; x: number; y: number } | null>(null)
-  const toggle = (key: string) => setOpen((value) => ({ ...value, [key]: !value[key] }))
   const openContextMenu = (event: React.MouseEvent, branch: string) => {
     event.preventDefault()
     event.stopPropagation()
-    setContextPrefix(null)
     setContextBranch({ branch, x: event.clientX, y: event.clientY })
-  }
-  const openPrefixMenu = (event: React.MouseEvent, prefix: string) => {
-    event.preventDefault()
-    event.stopPropagation()
-    setContextBranch(null)
-    setContextPrefix({ prefix, x: event.clientX, y: event.clientY })
   }
   const remoteBranchSet = new Set(remoteBranches)
   const incomingBadge = (branch: string) => {
     const count = branchTracking[branch]?.behind ?? 0
     return count > 0 ? <span className="branch-sync" title={t('repository.branch.unpulledTitle', { branch, count })} aria-label={t('repository.branch.unpulledCount', { count })}>↓{count}</span> : null
   }
-  const branchNames = branches.filter((branch) => !remoteBranchSet.has(branch))
-  const grouped = branchNames.reduce<Record<string, string[]>>((groups, branch) => {
-    const [prefix, ...rest] = branch.split('/')
-    const key = rest.length ? prefix : ''
-    const value = rest.length ? rest.join('/') : branch
-    groups[key] = [...(groups[key] ?? []), value]
-    return groups
-  }, {})
-  const remoteGroups = remoteBranches.reduce<Record<string, string[]>>((groups, branch) => {
-    const [remote, ...nameParts] = branch.split('/')
-    if (!remote || !nameParts.length) return groups
-    groups[remote] = [...(groups[remote] ?? []), nameParts.join('/')]
-    return groups
-  }, {})
-  return <div className="nav-section branch-tree">
-    <div className="section-title"><span>{t('repository.branch.title')}</span><button className="section-add" onClick={() => onCreateBranch()} title={t('repository.branch.create')}><Plus size={14}/></button></div>
-    <button className="tree-row group" onClick={() => toggle('local')}>{open.local ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<GitBranch size={14}/><span>{t('repository.branch.local')}</span><span className="count">{branchNames.length}</span></button>
-    {open.local && <div className="tree-children">
-      {(grouped[''] ?? []).map((branch) => <button className={`tree-row ${branch === currentBranch ? 'active' : ''}`} key={branch} onClick={() => onJumpBranch(branch)} onDoubleClick={() => onSwitchBranch(branch)} onContextMenu={(event) => openContextMenu(event, branch)} title={branch}><span className="tree-spacer"/><CircleDot size={12}/><span>{branch}</span>{worktreeBranches[branch] && <span className="branch-worktree" title={t('repository.branch.worktree', { path: worktreeBranches[branch] })} aria-label={t('repository.branch.worktree', { path: worktreeBranches[branch] })}><GitFork size={12}/></span>}{incomingBadge(branch)}</button>)}
-      {Object.entries(grouped).filter(([prefix]) => prefix).map(([prefix, children]) => <div key={prefix}><button className="tree-row group nested" onClick={() => toggle(prefix)} onContextMenu={(event) => openPrefixMenu(event, prefix)} title={t('repository.branch.groupHint')}>{open[prefix] ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}<FolderGit2 size={13}/><span>{prefix}</span><span className="count">{children.length}</span></button>{open[prefix] && <div className="tree-children compact">{children.map((branch) => { const fullBranch = `${prefix}/${branch}`; return <button className={`tree-row ${fullBranch === currentBranch ? 'active' : ''}`} key={fullBranch} onClick={() => onJumpBranch(fullBranch)} onDoubleClick={() => onSwitchBranch(fullBranch)} onContextMenu={(event) => openContextMenu(event, fullBranch)}><span className="tree-spacer"/><GitBranch size={12}/><span>{branch}</span>{worktreeBranches[fullBranch] && <span className="branch-worktree" title={t('repository.branch.worktree', { path: worktreeBranches[fullBranch] })} aria-label={t('repository.branch.worktree', { path: worktreeBranches[fullBranch] })}><GitFork size={12}/></span>}{incomingBadge(fullBranch)}</button> })}</div>}</div>)}
-    </div>}
-    <button className="tree-row group" onClick={() => toggle('remote')}>{open.remote ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<CloudDownload size={14}/><span>{t('repository.branch.remote')}</span><span className="count">{remoteBranches.length}</span></button>
-    {open.remote && <div className="tree-children remote-tree">{Object.entries(remoteGroups).map(([remote, remoteBranchNames]) => {
-      const remoteKey = `remote:${remote}`
-      const groupedRemoteBranches = remoteBranchNames.reduce<Record<string, string[]>>((groups, branch) => {
-        const [prefix, ...rest] = branch.split('/')
-        const key = rest.length ? prefix : ''
-        groups[key] = [...(groups[key] ?? []), rest.length ? rest.join('/') : branch]
-        return groups
-      }, {})
-      return <div key={remote}><button className="tree-row group nested remote-root" onClick={() => toggle(remoteKey)}>{open[remoteKey] ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}<CloudDownload size={13}/><span>{remote}</span><span className="count">{remoteBranchNames.length}</span></button>{open[remoteKey] && <div className="tree-children compact remote-children">
-        {(groupedRemoteBranches[''] ?? []).map((branch) => { const fullBranch = `${remote}/${branch}`; return <button className="tree-row" key={fullBranch} onClick={() => onJumpBranch(fullBranch)} onDoubleClick={() => onSwitchBranch(fullBranch)} onContextMenu={(event) => openContextMenu(event, fullBranch)} title={fullBranch}><span className="tree-spacer"/><GitBranch size={12}/><span>{branch}</span></button> })}
-        {Object.entries(groupedRemoteBranches).filter(([prefix]) => prefix).map(([prefix, children]) => { const prefixKey = `${remoteKey}:${prefix}`; return <div key={prefix}><button className="tree-row group remote-prefix" onClick={() => toggle(prefixKey)}>{open[prefixKey] ? <ChevronDown size={12}/> : <ChevronRight size={12}/>}<FolderGit2 size={12}/><span>{prefix}</span><span className="count">{children.length}</span></button>{open[prefixKey] && <div className="tree-children compact remote-prefix-children">{children.map((branch) => { const fullBranch = `${remote}/${prefix}/${branch}`; return <button className="tree-row" key={fullBranch} onClick={() => onJumpBranch(fullBranch)} onDoubleClick={() => onSwitchBranch(fullBranch)} onContextMenu={(event) => openContextMenu(event, fullBranch)}><span className="tree-spacer"/><GitBranch size={12}/><span>{branch}</span></button> })}</div>}</div> })}
-      </div>}</div>
-    })}</div>}
+  const localBranches = branches.filter((branch) => !remoteBranchSet.has(branch))
+  // 本地分支排前、远程-only 分支随后，组内按名称排序，保持平铺列表可扫读。
+  const ordered = [...localBranches, ...remoteBranches]
+  const contextPrefix = contextBranch && contextBranch.branch.includes('/')
+    ? contextBranch.branch.split('/')[0]
+    : null
+  return <div className="nav-section branch-list">
+    <div className="section-title"><span>{t('repository.branch.title')}</span><span className="section-count">{ordered.length}</span><button className="section-add" onClick={() => onCreateBranch()} title={t('repository.branch.create')} aria-label={t('repository.branch.create')}><Plus size={14}/></button></div>
+    <div className="branch-list-rows">
+      {ordered.map((branch) => {
+        const remoteOnly = remoteBranchSet.has(branch)
+        const current = branch === currentBranch
+        return <button className={`branch-row ${current ? 'current' : ''}`} key={branch} aria-current={current || undefined} onClick={() => onJumpBranch(branch)} onDoubleClick={() => onSwitchBranch(branch)} onContextMenu={(event) => openContextMenu(event, branch)} title={branch}>
+          {remoteOnly ? <Cloud size={15}/> : <GitBranch size={15}/>}
+          <span className="branch-row-name">{branch}</span>
+          {incomingBadge(branch)}
+          {current && <Check size={13} className="branch-row-check"/>}
+        </button>
+      })}
+    </div>
     {contextBranch && <ContextMenu x={contextBranch.x} y={contextBranch.y} onClose={() => setContextBranch(null)}>
       <div className="context-menu-title"><GitBranch size={13}/><span>{contextBranch.branch}</span></div>
       <button onClick={() => { onPullBranch(contextBranch.branch); setContextBranch(null) }}><RefreshCw size={14}/><span>{t('repository.branch.pull')}</span></button>
       <button onClick={() => { onMergeBranch(contextBranch.branch); setContextBranch(null) }} disabled={contextBranch.branch === currentBranch}><GitMerge size={14}/><span>{t('repository.branch.mergeInto', { branch: currentBranch ?? t('repository.branch.current') })}</span></button>
       <div className="context-menu-separator"/>
+      {contextPrefix && <button onClick={() => { onCreateBranch(contextPrefix); setContextBranch(null) }}><Plus size={14}/><span>{t('repository.branch.createInGroup')}</span></button>}
       <button onClick={() => { onCopyBranch(contextBranch.branch); setContextBranch(null) }}><Copy size={14}/><span>{t('repository.branch.copyName')}</span></button>
-      <Button variant="danger" onClick={() => { onDeleteBranch(contextBranch.branch); setContextBranch(null) }} disabled={contextBranch.branch === currentBranch}><Trash2 size={14}/><span>{t('repository.branch.delete')}</span></Button>
-    </ContextMenu>}
-    {contextPrefix && <ContextMenu x={contextPrefix.x} y={contextPrefix.y} onClose={() => setContextPrefix(null)}>
-      <div className="context-menu-title"><FolderGit2 size={13}/><span>{t('repository.branch.groupTitle', { prefix: contextPrefix.prefix })}</span></div>
-      <button onClick={() => { toggle(contextPrefix.prefix); setContextPrefix(null) }}>{open[contextPrefix.prefix] ? <ChevronRight size={14}/> : <ChevronDown size={14}/>}<span>{open[contextPrefix.prefix] ? t('repository.branch.collapseGroup') : t('repository.branch.expandGroup')}</span></button>
-      <button onClick={() => { onCreateBranch(contextPrefix.prefix); setContextPrefix(null) }}><Plus size={14}/><span>{t('repository.branch.createInGroup')}</span></button>
-      <button onClick={() => { onCopyBranch(`${contextPrefix.prefix}/`); setContextPrefix(null) }}><Copy size={14}/><span>{t('repository.branch.copyPrefix')}</span></button>
-      <div className="context-menu-separator"/>
-      <Button variant="danger" onClick={() => { onDeletePrefix(contextPrefix.prefix); setContextPrefix(null) }}><Trash2 size={14}/><span>{t('repository.branch.deleteGroup')}</span></Button>
+      {contextPrefix && <div className="context-menu-separator"/>}
+      {contextPrefix && <Button variant="danger" onClick={() => { onDeletePrefix(contextPrefix); setContextBranch(null) }}><Trash2 size={14}/><span>{t('repository.branch.deleteGroup')}</span></Button>}
+      {!contextPrefix && <Button variant="danger" onClick={() => { onDeleteBranch(contextBranch.branch); setContextBranch(null) }} disabled={contextBranch.branch === currentBranch}><Trash2 size={14}/><span>{t('repository.branch.delete')}</span></Button>}
     </ContextMenu>}
   </div>
 }
@@ -298,18 +266,11 @@ function BranchTree({ branches, remoteBranches = [], branchTracking = {}, worktr
 type SidebarProps = {
   repository: RepositorySnapshot | null
   structureRepository: RepositorySnapshot | null
-  parentRepository: RepositoryParent | null
-  recentRepositories: RecentRepository[]
   openingRepository: boolean
-  favorites: FavoriteRepository[]
-  onToggleFavorite: (repository: FavoriteRepository) => void
-  onManageRepositories: () => void
   structureSelection: RepositoryStructureSelection
-  repositorySwitcherSignal: number
   onOpenRepository: () => void
   onOpenRepositoryPath: (path: string) => void
   onOpenSubmodulePath: (path: string) => void
-  onReturnToParentRepository: () => void
   onCreateBranch: (prefix?: string) => void
   onDeleteBranchPrefix: (prefix: string) => void
   onJumpBranch: (branch: string) => void
@@ -320,24 +281,32 @@ type SidebarProps = {
   onCopyBranch: (branch: string) => void
   onSelectView: (view: WorkspaceView) => void
   onSelectStructure: (selection: RepositoryStructureSelection) => void
-  onOpenGitConfig: () => void
-  onOpenCommandLog: () => void
-  onOpenUpdates: () => void
   onToggle: () => void
   sidebarGroups: { stash: boolean; tags: boolean }
   onToggleGroup: (key: 'stash' | 'tags') => void
   onSelectStash: (reference: string) => void
+  workspaceView: WorkspaceView
+  onOpenMore: (anchor: { x: number; y: number }) => void
 }
 
-function Sidebar({ repository, structureRepository, parentRepository, recentRepositories, favorites, onToggleFavorite, onManageRepositories, openingRepository, structureSelection, repositorySwitcherSignal, onOpenRepository, onOpenRepositoryPath, onOpenSubmodulePath, onReturnToParentRepository, onCreateBranch, onDeleteBranchPrefix, onJumpBranch, onSwitchBranch, onPullBranch, onMergeBranch, onDeleteBranch, onCopyBranch, onSelectView, onSelectStructure, onOpenGitConfig, onOpenCommandLog, onOpenUpdates, onToggle, sidebarGroups, onToggleGroup, onSelectStash }: SidebarProps) {
-  const { t, language, setLanguage } = useI18n()
+const SIDEBAR_TOOLS: Array<{ view: WorkspaceView; icon: typeof FileDiff; key: string }> = [
+  { view: 'history', icon: GitCommitHorizontal, key: 'tab.history' },
+  { view: 'changes', icon: FileDiff, key: 'tab.changes' },
+  { view: 'search', icon: Search, key: 'tab.search' },
+  { view: 'tree', icon: FolderTree, key: 'tab.tree' },
+  { view: 'compare', icon: GitCompareArrows, key: 'tab.compare' },
+  { view: 'recovery', icon: History, key: 'tab.recovery' },
+]
+
+function Sidebar({ repository, structureRepository, openingRepository, structureSelection, onOpenRepository, onOpenRepositoryPath, onOpenSubmodulePath, onCreateBranch, onDeleteBranchPrefix, onJumpBranch, onSwitchBranch, onPullBranch, onMergeBranch, onDeleteBranch, onCopyBranch, onSelectView, onSelectStructure, onToggle, sidebarGroups, onToggleGroup, onSelectStash, workspaceView, onOpenMore }: SidebarProps) {
+  const { t } = useI18n()
   return <aside className="sidebar">
-    <div className="sidebar-repository-header">
-      <RepositoryQuickSwitcher favorites={favorites} onToggleFavorite={onToggleFavorite} onManageRepositories={onManageRepositories} repository={repository} parentRepository={parentRepository} recentRepositories={recentRepositories} openingRepository={openingRepository} openSignal={repositorySwitcherSignal} onOpenRepository={onOpenRepository} onOpenRepositoryPath={onOpenRepositoryPath} onOpenSubmodulePath={onOpenSubmodulePath} onReturnToParentRepository={onReturnToParentRepository}/>
-      <Button variant="icon" className="sidebar-toggle" onClick={onToggle} title={t('common.collapseSidebar')}><PanelLeftClose size={16}/></Button>
+    <div className={`sidebar-titlebar ${isMacPlatform ? 'mac-lights' : ''}`} data-tauri-drag-region>
+      <span className="lights-pad" aria-hidden="true"/>
+      <Button variant="icon" className="sidebar-toggle" onClick={onToggle} title={t('common.collapseSidebar')} aria-label={t('common.collapseSidebar')}><PanelLeftClose size={16}/></Button>
     </div>
     <nav>{repository ? <>
-      <BranchTree branches={repository.branches} remoteBranches={repository.remoteBranches} branchTracking={repository.branchTracking} worktreeBranches={Object.fromEntries(repository.worktrees.filter((worktree) => worktree.branch && worktree.path.replace(/[\\/]+$/, '').toLocaleLowerCase() !== repository.path.replace(/[\\/]+$/, '').toLocaleLowerCase()).map((worktree) => [worktree.branch as string, worktree.path]))} currentBranch={repository.branch} onCreateBranch={onCreateBranch} onDeletePrefix={onDeleteBranchPrefix} onJumpBranch={onJumpBranch} onSwitchBranch={onSwitchBranch} onPullBranch={onPullBranch} onMergeBranch={onMergeBranch} onDeleteBranch={onDeleteBranch} onCopyBranch={onCopyBranch}/>
+      <BranchList branches={repository.branches} remoteBranches={repository.remoteBranches} branchTracking={repository.branchTracking} currentBranch={repository.branch} onCreateBranch={onCreateBranch} onDeletePrefix={onDeleteBranchPrefix} onJumpBranch={onJumpBranch} onSwitchBranch={onSwitchBranch} onPullBranch={onPullBranch} onMergeBranch={onMergeBranch} onDeleteBranch={onDeleteBranch} onCopyBranch={onCopyBranch}/>
       <RepositoryStructureTree repository={structureRepository ?? repository} activePath={repository.path} selection={structureSelection} onSelect={onSelectStructure} onOpenPath={(path, kind) => { if (kind === 'submodule') onOpenSubmodulePath(path); else onOpenRepositoryPath(path) }}/>
       <div className={`nav-group ${sidebarGroups.stash ? 'open' : ''}`}>
         <button className="nav-group-head" aria-expanded={sidebarGroups.stash} onClick={() => onToggleGroup('stash')}><ChevronDown size={12} className="nav-group-chev"/><span>{t('nav.groupStash')}</span><span className="nav-badge muted">{repository.stashes.length}</span></button>
@@ -353,51 +322,45 @@ function Sidebar({ repository, structureRepository, parentRepository, recentRepo
           {repository.tags.map((tag) => <button key={tag} className="nav-row nav-row-compact" onClick={() => onSelectView('tags')} title={tag}><Tag size={14}/><span>{tag}</span></button>)}
         </div>}
       </div>
+      <div className="sidebar-tools">
+        <div className="sidebar-tools-head">{t('nav.groupTools')}</div>
+        {repository.operation && <button className={`tool-row ${workspaceView === 'operation' ? 'active' : ''}`} onClick={() => onSelectView('operation')} title={t('tab.operationTitle')}><CircleDot size={16}/><span className="tool-row-label">{t('tab.operationTitle')}</span><span className="tool-badge warn">{repository.operation.conflicts.length || repository.operation.currentStep || '!'}</span></button>}
+        {SIDEBAR_TOOLS.map(({ view, icon: Icon, key }) => <button className={`tool-row ${workspaceView === view ? 'active' : ''}`} key={view} onClick={() => onSelectView(view)} title={t(`${key}Title`)}>
+          <Icon size={16}/>
+          <span className="tool-row-label">{t(key)}</span>
+          {view === 'changes' && repository.files.length > 0 && <span className="tool-badge">{repository.files.length}</span>}
+        </button>)}
+        <button className="tool-row" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); onOpenMore({ x: rect.right + 6, y: rect.top }) }} aria-haspopup="menu" title={t('nav.more')}><Ellipsis size={16}/><span className="tool-row-label">{t('nav.more')}</span></button>
+      </div>
     </> : <div className="sidebar-empty-state"><FolderOpen size={24}/><strong>{t('sidebar.emptyTitle')}</strong><span>{t('sidebar.emptyHint')}</span><button onClick={onOpenRepository} disabled={openingRepository}>{openingRepository ? t('sidebar.opening') : t('sidebar.open')}</button></div>}</nav>
-    <div className="sidebar-footer"><button className="profile" onClick={onOpenGitConfig} title={t('nav.gitConfig')}><AppMark className="app-brand-mark"/><div><strong>Branchline</strong><span>{t('nav.gitConfig')}</span></div><Settings2 size={15}/></button><button className="sidebar-command-log" onClick={onOpenCommandLog} title={t('nav.commandLog')}><TerminalSquare size={14}/><span>{t('nav.commandLog')}</span></button><button className="sidebar-command-log" onClick={onOpenUpdates} title={t('updates.title')}><Download size={14}/><span>{t('nav.updates')}</span></button><button className="sidebar-command-log" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')} title={t('language.title')}><Languages size={14}/><span>{t('language.switch')}</span></button></div>
   </aside>
 }
 
-function GraphLine({ commit, row, laneCount, graphWidth }: { commit: Commit; row: CommitGraphRow; laneCount: number; graphWidth: number }) {
+function GraphLine({ commit, row, laneCount, graphWidth, rowHeight }: { commit: Commit; row: CommitGraphRow; laneCount: number; graphWidth: number; rowHeight: number }) {
   const { t } = useI18n()
   const x = lanePosition(row.lane, laneCount, graphWidth)
   const isStash = commit.status === 'stash'
   const isWorking = commit.status === 'working'
   const isMerge = !isStash && !isWorking && (row.parentCount > 1 || commit.status === 'merge')
   const title = isWorking ? t('history.graph.working') : isStash ? t('history.graph.stash', { id: commit.id }) : isMerge ? t('history.graph.merge', { id: commit.id, count: row.parentCount }) : row.parentCount === 0 ? t('history.graph.terminal', { id: commit.id }) : t('history.graph.commit', { id: commit.id, lane: row.lane + 1 })
-  return <div className="graph-cell" title={title} data-lane={row.lane} data-parent-count={row.parentCount}>
-    <svg className="graph-segments" width={graphWidth} height="32" viewBox={`0 0 ${graphWidth} 32`} aria-hidden="true">
+  return <span className="graph-cell" title={title} data-lane={row.lane} data-parent-count={row.parentCount}>
+    <svg className="graph-segments" width={graphWidth} height={rowHeight} viewBox={`0 0 ${graphWidth} ${rowHeight}`} aria-hidden="true">
       {row.segments.map((segment) => <path key={segment.id} className={`graph-segment ${segment.kind}`} d={segment.path} stroke={segment.color}/>) }
     </svg>
     <span className={`commit-dot ${isMerge ? 'merge' : ''} ${isStash ? 'stash' : ''} ${isWorking ? 'working' : ''} ${row.parentCount === 0 ? 'terminal' : ''}`} style={{ left: x, borderColor: row.color, color: row.color, background: isMerge || isStash || isWorking ? 'transparent' : row.color }}/>
-  </div>
+  </span>
 }
 
-type ColumnKey = 'branch' | 'graph' | 'time' | 'hash' | 'author'
-const COMMIT_ROW_HEIGHT = 32
+const COMMIT_ROW_HEIGHT = 30
+// 泳道几何与 commitGraphLayout 的 lanePosition（padding 18 / gap 18）保持一致。
+const graphWidthFor = (laneCount: number) => Math.max(44, laneCount * 18 + 20)
 
-function commitDay(commit: Commit, formatDate: (value: string | number | Date, options?: Intl.DateTimeFormatOptions) => string) {
-  const timestamp = commitTimestamp(commit)
-  if (timestamp === null) return null
-  const date = new Date(timestamp)
-  return {
-    key: `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`,
-    label: formatDate(date, { year: 'numeric', month: 'long', day: 'numeric' }),
-  }
-}
-
-function CommitList({ commits, selected, onSelect, query, searchMode, searchAction, onSearchSummaryChange, branchFilter, timeFilter, currentBranch, remoteBranches, branchTracking, tags, stashReferences, inspectorCollapsed, onToggleInspector, onMergeCommit, onCherryPickCommit, onResetCommit, onRevertCommit, onRebaseCommit, onTagCommit, onCompareCommit, onCopyCommit, onApplyStash, onPopStash, onDropStash, historyStream, onLoadMoreHistory }: { commits: Commit[]; selected: string; onSelect: (id: string) => void; query: string; searchMode: HistorySearchMode; searchAction: SearchNavigationAction; onSearchSummaryChange: (summary: SearchSummary) => void; branchFilter: string[]; timeFilter: TimeFilter; currentBranch: string; remoteBranches: string[]; branchTracking: BranchTrackingMap; tags: string[]; stashReferences: Record<string, string>; inspectorCollapsed: boolean; onToggleInspector: () => void; onMergeCommit: (commit: Commit) => void; onCherryPickCommit: (commit: Commit) => void; onResetCommit: (commit: Commit) => void; onRevertCommit: (commit: Commit) => void; onRebaseCommit: (commit: Commit) => void; onTagCommit: (commit: Commit) => void; onCompareCommit: (commit: Commit) => void; onCopyCommit: (commit: Commit, mode: 'hash' | 'details') => void; onApplyStash: (reference: string) => void; onPopStash: (reference: string) => void; onDropStash: (reference: string) => void; historyStream?: { hasMore: boolean; loading: boolean }; onLoadMoreHistory?: () => void }) {
-  const { t, formatDate } = useI18n()
-  const [widths, setWidths] = usePersistentState('branchline.historyColumnWidths.v1', DEFAULT_HISTORY_COLUMN_WIDTHS, isHistoryColumnWidths)
-  const [visibleColumns, setVisibleColumns] = usePersistentState('branchline.historyVisibleColumns.v1', DEFAULT_HISTORY_VISIBLE_COLUMNS, isHistoryVisibleColumns)
-  const [columnMenuOpen, setColumnMenuOpen] = useState(false)
-  const [committerFilter, setCommitterFilter] = useState<string[]>([])
-  const [committerMenuOpen, setCommitterMenuOpen] = useState(false)
+function CommitList({ commits, selected, onSelect, query, searchMode, searchAction, onSearchSummaryChange, branchFilter, timeFilter, committerFilter, visibleColumns, currentBranch, remoteBranches, branchTracking, tags, stashReferences, inspectorCollapsed, onToggleInspector, onMergeCommit, onCherryPickCommit, onResetCommit, onRevertCommit, onRebaseCommit, onTagCommit, onCompareCommit, onCopyCommit, onApplyStash, onPopStash, onDropStash, historyStream, onLoadMoreHistory }: { commits: Commit[]; selected: string; onSelect: (id: string) => void; query: string; searchMode: HistorySearchMode; searchAction: SearchNavigationAction; onSearchSummaryChange: (summary: SearchSummary) => void; branchFilter: string[]; timeFilter: TimeFilter; committerFilter: string[]; visibleColumns: HistoryVisibleColumns; currentBranch: string; remoteBranches: string[]; branchTracking: BranchTrackingMap; tags: string[]; stashReferences: Record<string, string>; inspectorCollapsed: boolean; onToggleInspector: () => void; onMergeCommit: (commit: Commit) => void; onCherryPickCommit: (commit: Commit) => void; onResetCommit: (commit: Commit) => void; onRevertCommit: (commit: Commit) => void; onRebaseCommit: (commit: Commit) => void; onTagCommit: (commit: Commit) => void; onCompareCommit: (commit: Commit) => void; onCopyCommit: (commit: Commit, mode: 'hash' | 'details') => void; onApplyStash: (reference: string) => void; onPopStash: (reference: string) => void; onDropStash: (reference: string) => void; historyStream?: { hasMore: boolean; loading: boolean }; onLoadMoreHistory?: () => void }) {
+  const { t } = useI18n()
   const [contextCommit, setContextCommit] = useState<{ commit: Commit; x: number; y: number } | null>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [listHeight, setListHeight] = useState(600)
   const commitListRef = useRef<HTMLDivElement>(null)
-  const columnsHeaderRef = useRef<HTMLDivElement>(null)
   const scrollFrame = useRef<number | null>(null)
   const pendingScrollTop = useRef(0)
   const viewportAnchor = useRef<CommitViewportAnchor | null>(null)
@@ -425,7 +388,8 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
   const searchMatches = useMemo(() => matchingCommitIds(baseFiltered, deferredQuery), [baseFiltered, deferredQuery])
   const searchMatchSet = useMemo(() => new Set(searchMatches), [searchMatches])
   const filtered = useMemo(() => visibleHistoryCommits(baseFiltered, deferredQuery, searchMode), [baseFiltered, deferredQuery, searchMode])
-  const graphLayout = useMemo(() => buildCommitGraphLayout(filtered, widths.graph), [filtered, widths.graph])
+  const graphLayout = useMemo(() => buildCommitGraphLayout(filtered, 0, COMMIT_ROW_HEIGHT), [filtered])
+  const graphWidth = graphWidthFor(graphLayout.laneCount)
   const virtualRange = useMemo(() => {
     const overscan = 12
     const start = Math.max(0, Math.floor(scrollTop / COMMIT_ROW_HEIGHT) - overscan)
@@ -456,18 +420,6 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
   useEffect(() => {
     onSearchSummaryChange({ current: searchMatchIndex >= 0 ? searchMatchIndex + 1 : 0, total: searchMatchCount })
   }, [onSearchSummaryChange, searchMatchCount, searchMatchIndex])
-  useEffect(() => {
-    const closeMenus = (event: PointerEvent) => {
-      if (!columnsHeaderRef.current?.contains(event.target as Node)) {
-        setColumnMenuOpen(false)
-        setCommitterMenuOpen(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { setColumnMenuOpen(false); setCommitterMenuOpen(false) } }
-    document.addEventListener('pointerdown', closeMenus)
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('pointerdown', closeMenus); document.removeEventListener('keydown', onKeyDown) }
-  }, [])
   useEffect(() => {
     const searchKey = `${searchMode}\0${deferredQuery.trim()}`
     if (autoLocatedSearch.current === searchKey) return
@@ -503,23 +455,7 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
     }
   }, [selected])
   const committerColumnVisible = visibleColumns.committer ?? true
-  const template = [`${widths.branch}px`, `${widths.graph}px`, 'minmax(180px, 1fr)', visibleColumns.time ? `${widths.time}px` : '', visibleColumns.hash ? `${widths.hash}px` : '', committerColumnVisible ? `${widths.author}px` : ''].filter(Boolean).join(' ')
-  const committerFilterButton = <Button variant="icon" active={committerFilter.length > 0} onClick={() => { setCommitterMenuOpen((value) => !value); setColumnMenuOpen(false) }} title={t('history.filter.committer')} aria-label={t('history.filter.committer')}><ListFilter size={14}/></Button>
-  const committerFilterMenu = committerMenuOpen && <div className="column-config-menu author-filter-menu"><strong>{t('history.filter.committerMulti')}</strong><button className={committerFilter.length === 0 ? 'active' : ''} onClick={() => setCommitterFilter([])}>{t('history.filter.allCommitters')}</button>{committers.map((committer) => <button className={committerFilter.includes(committer) ? 'active' : ''} key={committer} onClick={() => setCommitterFilter((values) => toggleFilterValue(values, committer))}><Check size={13} className={committerFilter.includes(committer) ? '' : 'filter-check-hidden'}/><span>{committer}</span></button>)}</div>
-  const beginResize = (column: ColumnKey, event: React.PointerEvent<HTMLSpanElement>) => {
-    event.preventDefault()
-    const startX = event.clientX
-    const startWidth = widths[column]
-    const onMove = (moveEvent: PointerEvent) => {
-      const delta = moveEvent.clientX - startX
-      const minimum = column === 'graph' ? 120 : column === 'author' ? 128 : column === 'time' ? 88 : column === 'branch' ? 90 : 68
-      setWidths((current) => ({ ...current, [column]: Math.max(minimum, startWidth + delta) }))
-    }
-    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp) }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-  const resizer = (column: ColumnKey) => <span className="column-resizer" role="separator" aria-label={t('history.column.resize')} onPointerDown={(event) => beginResize(column, event)}/>
+  const showTime = visibleColumns.time !== false
   const refTag = (reference: string, color: string, references: string[]) => {
     const trackedRemote = trackedRemoteReference(reference, references, remoteBranchSet, branchTracking)
     const kind = reference === 'refs/stash' ? 'stash' : tagSet.has(reference) ? 'tag' : remoteBranchSet.has(reference) ? 'remote' : trackedRemote ? 'tracking' : 'local'
@@ -527,17 +463,10 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
     const kindLabel = kind === 'stash' ? t('history.ref.stash') : kind === 'tag' ? t('history.ref.tag') : kind === 'remote' ? t('history.ref.remote') : kind === 'tracking' ? t('history.ref.tracking') : t('history.ref.local')
     const label = kind === 'stash' ? 'Stash' : reference
     const title = trackedRemote ? t('history.ref.sameAsTracking', { kind: kindLabel, reference, tracked: trackedRemote }) : t('history.ref.kindTitle', { kind: kindLabel, reference })
-    return <span className={`ref ref-${kind}`} style={{ background: kind === 'stash' ? '#ffd666' : `color-mix(in srgb, ${color} 58%, white)` }} title={title} key={reference}><RefIcon size={11}/>{trackedRemote && <CloudDownload size={11}/>}<span>{label}</span>{reference === currentBranch && <Check className="ref-current" size={11}/>}</span>
+    // Nimble 风格：泳道同色的实底胶囊、白字（Stash 保持黄底深字）。
+    return <span className={`ref ref-${kind}`} style={{ background: kind === 'stash' ? '#ffd666' : color }} title={title} key={reference}><RefIcon size={11}/>{trackedRemote && <CloudDownload size={11}/>}<span>{label}</span>{reference === currentBranch && <Check className="ref-current" size={11}/>}</span>
   }
   return <div className="commit-table">
-    <div ref={columnsHeaderRef} className="commit-columns-header" style={{ gridTemplateColumns: template }}>
-      <div className="column-label">{t('history.column.branch')}{resizer('branch')}</div>
-      <div className="column-label">{t('history.column.graph')}{resizer('graph')}</div>
-      <div className="column-label message-label"><span className="column-title">{t('history.column.message')}</span><div className="column-actions">{committerFilterButton}<Button variant="icon" onClick={() => { setColumnMenuOpen((value) => !value); setCommitterMenuOpen(false) }} title={t('history.column.configure')} aria-label={t('history.column.configure')}><Settings2 size={14}/></Button></div>{columnMenuOpen && <div className="column-config-menu"><strong>{t('history.column.show')}</strong><label><input type="checkbox" checked={visibleColumns.time} onChange={(event) => setVisibleColumns((value) => ({ ...value, time: event.target.checked }))}/>{t('history.column.time')}</label><label><input type="checkbox" checked={visibleColumns.hash} onChange={(event) => setVisibleColumns((value) => ({ ...value, hash: event.target.checked }))}/>Hash</label><label><input type="checkbox" checked={committerColumnVisible} onChange={(event) => setVisibleColumns((value) => ({ ...value, committer: event.target.checked }))}/>{t('history.column.committer')}</label></div>}{committerFilterMenu}</div>
-      {visibleColumns.time && <div className="column-label">{t('history.column.time')}{resizer('time')}</div>}
-      {visibleColumns.hash && <div className="column-label">Hash{resizer('hash')}</div>}
-      {committerColumnVisible && <div className="column-label author-label"><span className="column-title">{t('history.column.committer')}</span>{resizer('author')}</div>}
-    </div>
     <div className="commit-list" ref={commitListRef} onScroll={(event) => {
       pendingScrollTop.current = event.currentTarget.scrollTop
       viewportAnchor.current = captureCommitAnchor(filtered, pendingScrollTop.current, COMMIT_ROW_HEIGHT)
@@ -547,27 +476,21 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
         setScrollTop(pendingScrollTop.current)
       })
     }}>
-    {virtualRange.start > 0 && <div className="commit-list-spacer" style={{ height: virtualRange.start * COMMIT_ROW_HEIGHT }}/>} 
+    {virtualRange.start > 0 && <div className="commit-list-spacer" style={{ height: virtualRange.start * COMMIT_ROW_HEIGHT }}/>}
     {visibleCommits.map((commit, localIndex) => {
       const visibleIndex = virtualRange.start + localIndex
-      const currentDay = commitDay(commit, formatDate)
-      const previousDay = visibleIndex > 0 ? commitDay(filtered[visibleIndex - 1], formatDate) : null
-      const timeDivider = visibleIndex > 0 && currentDay && currentDay.key !== previousDay?.key ? currentDay.label : null
       const graphRow = graphLayout.rows[visibleIndex]
-      const rowStyle = { gridTemplateColumns: template, '--time-divider-left': `${widths.branch + widths.graph + 8}px` } as React.CSSProperties
-      return <button key={commit.id} data-commit-id={commit.id} className={`commit-row ${commit.status === 'working' ? 'working-tree' : ''} ${selected === commit.id ? 'selected' : ''} ${searchMatchSet.has(commit.id) ? 'search-match' : ''} ${selected === commit.id && searchMatchSet.has(commit.id) ? 'search-current' : ''} ${timeDivider ? 'time-break' : ''}`} style={rowStyle} onClick={() => onSelect(commit.id)} onContextMenu={(event) => { event.preventDefault(); if (commit.status === 'working') return; onSelect(commit.id); setContextCommit({ commit, x: event.clientX, y: event.clientY }) }}>
-        {timeDivider && <span className="time-divider-label">{timeDivider}</span>}
-        <div className="branch-cell">{commit.status === 'working' ? <span className="ref ref-working"><FileDiff size={11}/><span>{t('history.workingTreeLabel')}</span></span> : visibleCommitReferences(commit.branches ?? [], remoteBranchSet, branchTracking).map((branch) => refTag(branch, graphRow.color, commit.branches ?? []))}</div>
-        <GraphLine commit={commit} row={graphRow} laneCount={graphLayout.laneCount} graphWidth={widths.graph}/>
-        <div className="commit-content message-cell">
-          <div className="commit-subject"><span>{commit.title}</span></div>
-        </div>
-        {visibleColumns.time && <div className="optional-cell time-cell" title={formatLocalDateTime(commit.commitTime ?? commit.authorTime ?? commit.time)}>{formatCommitListTime(commit)}</div>}
-        {visibleColumns.hash && <div className="optional-cell hash-cell">{commit.id}</div>}
-        {committerColumnVisible && <div className={`author-cell ${committerFilter.includes(committerName(commit)) ? 'filtered-author' : ''}`}><div className="avatar tiny">{committerInitials(committerName(commit))}</div><span>{committerName(commit)}</span></div>}
+      const committer = committerName(commit)
+      return <button key={commit.id} data-commit-id={commit.id} className={`commit-row ${commit.status === 'working' ? 'working-tree' : ''} ${selected === commit.id ? 'selected' : ''} ${searchMatchSet.has(commit.id) ? 'search-match' : ''} ${selected === commit.id && searchMatchSet.has(commit.id) ? 'search-current' : ''}`} style={{ '--graph-w': `${graphWidth}px` } as React.CSSProperties} onClick={() => onSelect(commit.id)} onContextMenu={(event) => { event.preventDefault(); if (commit.status === 'working') return; onSelect(commit.id); setContextCommit({ commit, x: event.clientX, y: event.clientY }) }}>
+        <GraphLine commit={commit} row={graphRow} laneCount={graphLayout.laneCount} graphWidth={graphWidth} rowHeight={COMMIT_ROW_HEIGHT}/>
+        <span className="row-refs">{commit.status === 'working' ? <span className="ref ref-working"><FileDiff size={11}/><span>{t('history.workingTreeLabel')}</span></span> : visibleCommitReferences(commit.branches ?? [], remoteBranchSet, branchTracking).map((branch) => refTag(branch, graphRow.color, commit.branches ?? []))}</span>
+        <span className="row-message">{commit.title}</span>
+        {visibleColumns.hash && <span className="row-hash">{commit.id}</span>}
+        {committerColumnVisible && <span className={`row-author ${committerFilter.includes(committer) ? 'filtered-author' : ''}`}>{committer}</span>}
+        {showTime && <span className="row-time" title={formatLocalDateTime(commit.commitTime ?? commit.authorTime ?? commit.time)}>{formatCommitListTime(commit)}</span>}
       </button>
     })}
-    {virtualRange.end < filtered.length && <div className="commit-list-spacer" style={{ height: (filtered.length - virtualRange.end) * COMMIT_ROW_HEIGHT }}/>} 
+    {virtualRange.end < filtered.length && <div className="commit-list-spacer" style={{ height: (filtered.length - virtualRange.end) * COMMIT_ROW_HEIGHT }}/>}
     {historyStream?.loading && <div className="commit-list-footer">{t('history.loadingMore')}</div>}
     {filtered.length === 0 && <div className="empty-search">{commits.length ? <Search size={24}/> : <GitCommitHorizontal size={24}/>}<strong>{commits.length ? t('history.emptyNoMatch') : t('history.emptyTitle')}</strong><span>{commits.length ? t('history.emptyNoMatchHint') : t('history.emptyHint')}</span></div>}
     </div>
@@ -604,60 +527,48 @@ function CommitList({ commits, selected, onSelect, query, searchMode, searchActi
 function CommitDetails({ commit, stashReference, onClose }: { commit: Commit; stashReference?: string | null; onClose: () => void }) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
-  const commitTextRef = useRef<HTMLTextAreaElement>(null)
   const isWorkingTree = commit.status === 'working'
   const isStash = commit.status === 'stash'
   const fullHash = isWorkingTree ? t('history.details.workingHash') : commit.fullHash ?? `${commit.id}4b92d7e08f7e16f85b16d0c`
-  const parentHash = commit.parents?.length ? commit.parents.join(', ') : commit.parent ? (commit.parent.length > 7 ? commit.parent : `${commit.parent}019be47a1d40d5406a8f61b0`) : '—'
-  const email = isWorkingTree ? t('history.details.workingEmail') : commit.email ?? 'zhou@example.com'
   const message = commit.message ?? (isWorkingTree ? t('history.details.workingMessage') : `${commit.title}\n\n${t('history.details.sampleMessage')}`)
-  const committer = commit.committer ?? commit.author
-  const committerEmail = commit.committerEmail ?? email
   const commitTime = commit.commitTime ?? commit.time
-  const commitText = (isWorkingTree ? [
-    t('history.details.statusWorking'),
-    t('history.details.basedOn', { hash: parentHash }),
-    '',
-    message,
-  ] : isStash ? [
-    t('history.details.stashRef', { reference: stashReference ?? '—' }),
-    t('history.details.node', { hash: fullHash }),
-    t('history.details.basedOn', { hash: parentHash }),
-    t('history.details.authorLine', { author: commit.author, email }),
-    t('history.details.stashDate', { date: formatLocalDateTime(commitTime) }),
-    '',
-    message,
-  ] : [
-    t('history.details.hashLine', { hash: fullHash }),
-    t('history.details.parentLine', { parents: parentHash }),
-    t('history.details.authorLine', { author: commit.author, email }),
-    t('history.details.committerLine', { committer, email: committerEmail }),
-    t('history.details.dateLine', { date: formatLocalDateTime(commitTime) }),
-    '',
-    message,
-  ]).join('\n')
-  const copy = () => {
-    commitTextRef.current?.focus()
-    commitTextRef.current?.select()
-    document.execCommand('copy')
-    navigator.clipboard?.writeText(commitText).catch(() => undefined)
+  const flashCopied = () => {
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1500)
   }
   const copyHash = () => {
     navigator.clipboard?.writeText(fullHash).catch(() => undefined)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
+    flashCopied()
+  }
+  const copyMessage = () => {
+    navigator.clipboard?.writeText(message).catch(() => undefined)
+    flashCopied()
   }
   return <section className="commit-details">
-    <div className="detail-heading"><div><span className="eyebrow">{isWorkingTree ? t('history.details.working') : isStash ? t('history.details.stash') : t('history.details.commit')}</span><h2>{commit.title}</h2></div><div className="detail-heading-actions">{!isWorkingTree && <Button variant="icon" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMoreMenu({ x: rect.right - 220, y: rect.bottom + 4 }) }} title={t('history.details.more')} aria-label={t('history.details.more')}><MoreHorizontal size={17}/></Button>}<Button variant="icon" onClick={onClose} title={t('history.details.close')} aria-label={t('history.details.close')}><X size={17}/></Button></div></div>
-    <div className="identity-row"><div className="avatar large">{commit.avatar}</div><div><strong>{commit.author}</strong><span>{isWorkingTree ? `${email} · ${t('history.details.notCommitted')}` : isStash ? `${stashReference ?? 'Stash'} · ${formatLocalDateTime(commitTime)}` : `${email} · ${formatLocalDateTime(commitTime)}`}</span></div>{!commit.fullHash && !isWorkingTree && <span className="verified"><Check size={11}/> {t('history.details.verified')}</span>}</div>
-    <div className="commit-text-panel">
-      <div className="commit-text-toolbar"><div><FileText size={14}/><span>{isWorkingTree ? t('history.details.workingInfo') : isStash ? t('history.details.stashInfo') : t('history.details.commitMessage')}</span></div><button className="icon-tool-button" onClick={copy} title={copied ? t('history.details.copied') : t('history.details.copyAll')} aria-label={copied ? t('history.details.copied') : t('history.details.copyAll')}>{copied ? <Check size={14}/> : <Copy size={14}/>}</button></div>
-      <textarea ref={commitTextRef} aria-label={t('history.details.commitMessage')} readOnly value={commitText} onFocus={(event) => event.currentTarget.select()}/>
+    <div className="details-bar">
+      <span className="detail-hash" title={fullHash}>{isWorkingTree ? t('history.details.working') : isStash ? (stashReference ?? 'Stash') : commit.fullHash ? commit.fullHash.slice(0, 7) : commit.id}</span>
+      <span className="details-bar-spacer" aria-hidden="true"/>
+      {!isWorkingTree && <Button variant="icon" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMoreMenu({ x: rect.right - 220, y: rect.bottom + 4 }) }} title={t('history.details.more')} aria-label={t('history.details.more')}><MoreHorizontal size={15}/></Button>}
+      <Button variant="icon" onClick={copyHash} title={copied ? t('history.details.copied') : t('history.context.copyHash')} aria-label={copied ? t('history.details.copied') : t('history.context.copyHash')}>{copied ? <Check size={15}/> : <Copy size={15}/>}</Button>
+      <Button variant="icon" onClick={onClose} title={t('history.details.close')} aria-label={t('history.details.close')}><X size={15}/></Button>
     </div>
-    {moreMenu && !isWorkingTree && <ContextMenu x={moreMenu.x} y={moreMenu.y} onClose={() => setMoreMenu(null)}><div className="context-menu-title"><GitCommitHorizontal size={13}/><span>{isStash ? t('history.details.stashActions') : t('history.details.commitActions')}</span></div><button onClick={() => { copyHash(); setMoreMenu(null) }}><Copy size={14}/><span>{t('history.details.copyStashHash')}</span></button><button onClick={() => { copy(); setMoreMenu(null) }}><FileText size={14}/><span>{t('history.details.copyStashMessage')}</span></button></ContextMenu>}
+    <div className="details-insp">
+      <h2 className={`detail-title ${expanded ? 'expanded' : ''}`} onClick={() => setExpanded((value) => !value)} title={expanded ? commit.title : undefined}>{commit.title}</h2>
+      <div className="detail-meta">
+        <span className="detail-avatar" aria-hidden="true">{committerInitials(commit.author)}</span>
+        <span className="detail-author">{commit.author}</span>
+        <span className="detail-dot" aria-hidden="true">·</span>
+        <span className="detail-date">{isWorkingTree ? t('history.details.notCommitted') : isStash ? `${stashReference ?? 'Stash'} · ${formatLocalDateTime(commitTime)}` : formatLocalDateTime(commitTime)}</span>
+      </div>
+      <div className="detail-stats">
+        <span className="stat-add">+{commit.additions}</span>
+        <span className="stat-del">−{commit.deletions}</span>
+        <span className="stat-label">{t('history.files.title')} · {commit.files}</span>
+      </div>
+    </div>
+    {moreMenu && !isWorkingTree && <ContextMenu x={moreMenu.x} y={moreMenu.y} onClose={() => setMoreMenu(null)}><div className="context-menu-title"><GitCommitHorizontal size={13}/><span>{isStash ? t('history.details.stashActions') : t('history.details.commitActions')}</span></div><button onClick={() => { copyHash(); setMoreMenu(null) }}><Copy size={14}/><span>{t('history.details.copyStashHash')}</span></button><button onClick={() => { copyMessage(); setMoreMenu(null) }}><FileText size={14}/><span>{t('history.details.copyStashMessage')}</span></button></ContextMenu>}
   </section>
 }
 
@@ -686,17 +597,7 @@ function ChangedFilesPanel({ files, loading, activeFile, onOpenFile, onOpenHisto
 function ShortcutOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useI18n()
   if (!open) return null
-  const shortcuts = [
-    ['⌘ F', t('shortcuts.focusSearch')],
-    ['⌘ ⇧ F', t('shortcuts.fetchNow')],
-    ['⌘ ↵', t('shortcuts.openStaging')],
-    ['T', t('shortcuts.toggleView')],
-    ['W', t('shortcuts.toggleWide')],
-    ['⌘ + / −', t('shortcuts.fontZoom')],
-    ['⌘ 0', t('shortcuts.fontReset')],
-    ['⌘ /', t('shortcuts.toggleTheme')],
-    ['?', t('shortcuts.showShortcuts')],
-  ]
+  const shortcuts = SHORTCUT_ENTRIES.map(([key, labelKey]) => [key, t(labelKey)])
   return <div className="shortcut-backdrop" onClick={onClose}><section className="shortcut-dialog" onClick={(event) => event.stopPropagation()}>
     <div className="drawer-heading"><div><span className="eyebrow">{t('shortcuts.nav')}</span><h2>{t('shortcuts.title')}</h2></div><Button variant="icon" onClick={onClose}><X size={18}/></Button></div>
     <div className="shortcut-list">{shortcuts.map(([key, label]) => <div className="shortcut-row" key={key}><span>{label}</span><kbd>{key}</kbd></div>)}</div>
@@ -710,9 +611,10 @@ export default function App() {
   const prefersDark = useSyncExternalStore(subscribePrefersDark, prefersDarkSnapshot, prefersDarkSnapshot)
   const resolvedTheme = theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme
   const { repository, structureRepository, parentRepository, recentRepositories, favoriteRepositories, registerRepository, toggleFavorite, forgetRepository, openingRepository, fetching, repositoryNotice, pauseRepositoryNotice, resumeRepositoryNotice, setRepositoryNotice, applySnapshot, applyStructureSnapshot, openRepository, openRepositoryPath, openSubmodulePath, returnToParentRepository, fetchNow, autoFetchEnabled, fetchIntervalMinutes, localPollingEnabled, localPollingIntervalSeconds, setAutoFetchEnabled, setFetchIntervalMinutes, setLocalPollingEnabled, setLocalPollingIntervalSeconds, lastFetchAt } = useRepositoryWorkspace()
-  const [repositoryManagerOpen, setRepositoryManagerOpen] = useState(false)
+  // 启动时先进入项目页（可在偏好设置里关闭），再由用户选择要打开的仓库。
+  const [repositoryManagerOpen, setRepositoryManagerOpen] = useState(() => getPreferences().openProjectsOnStartup)
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState('branchline.sidebarCollapsed.v1', false, (value): value is boolean => typeof value === 'boolean')
-  const [sidebarWidth, setSidebarWidth] = usePersistentState('branchline.sidebarWidth.v1', 252, isSidebarWidth)
+  const [sidebarWidth, setSidebarWidth] = usePersistentState('branchline.sidebarWidth.v1', 232, isSidebarWidth)
   const [inspectorWidth, setInspectorWidth] = usePersistentState('branchline.inspectorWidth.v1', 360, isInspectorWidth)
   const [detailsHeight, setDetailsHeight] = usePersistentState('branchline.detailsHeight.v1', 330, isDetailsHeight)
   const [panelResizing, setPanelResizing] = useState<'sidebar' | 'inspector' | 'details' | null>(null)
@@ -728,10 +630,12 @@ export default function App() {
   const [repositorySwitcherSignal, setRepositorySwitcherSignal] = useState(0)
   const [branchFilter, setBranchFilter] = useState<string[]>([])
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all')
-  const [filterMenu, setFilterMenu] = useState<{ kind: 'branch' | 'time'; x: number; y: number } | null>(null)
-  const [notificationOpen, setNotificationOpen] = useState(false)
-  const notificationButtonRef = useRef<HTMLButtonElement>(null)
-  const notificationPopoverRef = useRef<HTMLDivElement>(null)
+  const [committerFilter, setCommitterFilter] = useState<string[]>([])
+  const [visibleColumns, setVisibleColumns] = usePersistentState('branchline.historyVisibleColumns.v1', DEFAULT_HISTORY_VISIBLE_COLUMNS, isHistoryVisibleColumns)
+  // 「显示」浮层与 ⌘F 搜索浮层共用 query/searchMode 状态；palette 只负责呈现。
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteIndex, setPaletteIndex] = useState(0)
+  const [optionsMenu, setOptionsMenu] = useState<{ x: number; y: number } | null>(null)
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('history')
   // 方案 B 布局：活动栏承接视图切换后的派生状态——侧栏分组折叠与详情区 tab。
   const [sidebarGroups, setSidebarGroups] = usePersistentState('branchline.sidebarGroups.v1', { stash: true, tags: false }, isSidebarGroups)
@@ -755,7 +659,6 @@ export default function App() {
   const [diffFile, setDiffFile] = useState<number | null>(null)
   const [inspectorCollapsed, setInspectorCollapsed] = usePersistentState('branchline.inspectorCollapsed.v2', true, (value): value is boolean => typeof value === 'boolean')
   const [shortcutOpen, setShortcutOpen] = useState(false)
-  const [autoFetchOpen, setAutoFetchOpen] = useState(false)
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null)
   const [activeOperation, setActiveOperation] = useState<ActiveOperation | null>(null)
   const mergeOperationLock = useRef(false)
@@ -766,8 +669,7 @@ export default function App() {
   const [historyStreamCommits, setHistoryStreamCommits] = useState<Commit[]>([])
   const [historyStream, setHistoryStream] = useState<{ hasMore: boolean; loading: boolean }>({ hasMore: true, loading: false })
   const [historyPageTick, setHistoryPageTick] = useState(0)
-  const searchRef = useRef<HTMLInputElement>(null)
-  const autoFetchRef = useRef<HTMLDivElement>(null)
+  const paletteInputRef = useRef<HTMLInputElement>(null)
   const expandedRepositoryPath = useRef<string | null>(null)
   const structureRepositoryPath = useRef<string | null>(null)
   const previousCommits = useRef<Commit[]>([])
@@ -777,17 +679,6 @@ export default function App() {
   const historyStreamHasMore = useRef(true)
   const historyStreamLoading = useRef(false)
   const historyStreamGeneration = useRef(0)
-
-  useEffect(() => {
-    if (!notificationOpen) return
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (notificationButtonRef.current?.contains(event.target as Node)) return
-      if (notificationPopoverRef.current?.contains(event.target as Node)) return
-      setNotificationOpen(false)
-    }
-    document.addEventListener('pointerdown', closeOnOutsidePointer)
-    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer)
-  }, [notificationOpen])
   const workingTreeCommit = useMemo(() => repository
     ? createWorkingTreeCommit(repository.files, resolveWorkingTreeParent(repository), repository.operation, t)
     : null, [repository])
@@ -913,21 +804,6 @@ export default function App() {
       : selectedCommitBase
   const selectedCommitFiles = selectedWorkingTree ? repository?.files ?? [] : repository ? (commitFiles[selectedStatsKey] ?? []) : []
   const selectedCommitFilesLoading = !selectedWorkingTree && Boolean(repository) && selectedCommitBase.id !== '—' && !Object.prototype.hasOwnProperty.call(commitFiles, selectedStatsKey)
-  useEffect(() => {
-    if (!autoFetchOpen) return
-    const closeWhenOutside = (event: PointerEvent) => {
-      if (!autoFetchRef.current?.contains(event.target as Node)) setAutoFetchOpen(false)
-    }
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAutoFetchOpen(false)
-    }
-    document.addEventListener('pointerdown', closeWhenOutside)
-    window.addEventListener('keydown', closeOnEscape)
-    return () => {
-      document.removeEventListener('pointerdown', closeWhenOutside)
-      window.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [autoFetchOpen])
   useEffect(() => {
     const path = repository?.path ?? null
     if (path && expandedRepositoryPath.current !== path) {
@@ -1307,6 +1183,66 @@ export default function App() {
       setActiveOperation((current) => current?.key === 'fetch' ? null : current)
     }
   }, [activeOperation, fetchNow, fetching, repository, t])
+  const handleStageAll = async () => {
+    if (!repository || !repository.files.length) return
+    try {
+      // stage/discard 返回的是更新后的文件列表，仓库状态统一走 loadRepository 刷新。
+      await stageRepositoryFiles(repository.path, repository.files.map((file) => file.path))
+      const snapshot = await loadRepository(repository.path)
+      applySnapshot(snapshot, t('shell.dirtyStaged'))
+    } catch (error) {
+      setRepositoryNotice(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const handleDiscardAll = async () => {
+    if (!repository || !repository.files.length) return
+    if (!await confirm({ title: t('shell.dirtyDiscardTitle'), message: t('shell.dirtyDiscardMessage', { count: repository.files.length }), confirmLabel: t('shell.dirtyDiscard'), variant: 'danger' })) return
+    try {
+      await discardRepositoryFiles(repository.path, repository.files.map((file) => file.path))
+      const snapshot = await loadRepository(repository.path)
+      applySnapshot(snapshot, t('shell.dirtyDiscarded'))
+    } catch (error) {
+      setRepositoryNotice(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const jumpToCommit = useCallback((id: string) => {
+    setSelected(id)
+    setInspectorCollapsed(false)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-commit-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      })
+    })
+  }, [])
+  // ⌘F 搜索浮层：命令 / 分支 / 提交三组结果共用 query 状态，回车定位提交。
+  const paletteCommits = useMemo(() => {
+    if (!query.trim()) return []
+    const pool = activeCommits.filter((commit) => commit.status !== 'working')
+    const idSet = new Set(matchingCommitIds(pool, query))
+    return pool.filter((commit) => idSet.has(commit.id)).slice(0, 8)
+  }, [activeCommits, query])
+  const committers = useMemo(
+    () => Array.from(new Set(activeCommits.filter((commit) => commit.status !== 'working').map((commit) => committerName(commit)))),
+    [activeCommits],
+  )
+  const openPalette = useCallback(() => {
+    setOptionsMenu(null)
+    setPaletteOpen(true)
+    setPaletteIndex(0)
+    setQuery('')
+    window.setTimeout(() => paletteInputRef.current?.focus(), 0)
+  }, [])
+  const closePalette = useCallback(() => setPaletteOpen(false), [])
+  useEffect(() => {
+    if (!paletteOpen) return
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (document.querySelector('.search-palette')?.contains(event.target as Node)) return
+      closePalette()
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer)
+  }, [closePalette, paletteOpen])
+  const openOptionsFromPalette = useCallback(() => setOptionsMenu({ x: window.innerWidth - 292, y: 64 }), [])
   const handleDeleteBranch = async (branch: string) => {
     if (!repository) return setRepositoryNotice(t('repository.notice.deleteBranchRequiresRepository'))
     const remote = branch.includes('/') && branch.startsWith('origin/')
@@ -1407,7 +1343,7 @@ export default function App() {
           return
         }
         setWorkspaceView('history')
-        window.setTimeout(() => searchRef.current?.focus(), 0)
+        openPalette()
       },
       'find-next': () => setSearchAction((current) => ({ sequence: current.sequence + 1, direction: 1 })),
       'find-previous': () => setSearchAction((current) => ({ sequence: current.sequence + 1, direction: -1 })),
@@ -1552,94 +1488,147 @@ export default function App() {
         if (modifier && !event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); document.querySelector<HTMLInputElement>('.repository-catalog-search input')?.focus() }
         return
       }
-      if (modifier && event.key.toLowerCase() === 'f') { event.preventDefault(); searchRef.current?.focus() }
+      if (modifier && event.key.toLowerCase() === 'f') { event.preventDefault(); openPalette(); return }
       if (modifier && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); void handleFetch() }
       if (modifier && event.key === 'Enter') { event.preventDefault(); setWorkspaceView('changes') }
       if (event.key.toLowerCase() === 'w' && !modifier && document.activeElement?.tagName !== 'INPUT') { setWideDiff((value) => !value) }
       if (event.key.toLowerCase() === 't' && !modifier && document.activeElement?.tagName !== 'INPUT') {
-        const activeView = document.querySelector<HTMLButtonElement>('.view-switch button.active')
-        const nextView = activeView?.nextElementSibling ?? activeView?.parentElement?.querySelector('button')
-        ;(nextView as HTMLButtonElement | null)?.click()
+        setWorkspaceView((current) => current === 'history' ? 'changes' : 'history')
       }
       if (event.key === '?' && !modifier) { setShortcutOpen((value) => !value) }
-      if (event.key === 'Escape') { setShortcutOpen(false); setHistoryTarget(null); setHistoryConflictPath(null); setDiffFile(null); setWideDiff(false); setFilterMenu(null); setNotificationOpen(false) }
+      if (event.key === 'Escape') { setShortcutOpen(false); setHistoryTarget(null); setHistoryConflictPath(null); setDiffFile(null); setWideDiff(false); setOptionsMenu(null) }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleFetch, preferences.theme, repositoryManagerOpen, repository])
+  }, [handleFetch, openPalette, preferences.theme, repositoryManagerOpen, repository])
   const inspectorVisible = workspaceView === 'history' && !inspectorCollapsed && !(wideDiff && diffFile !== null)
   const timeFilterLabels: Record<TimeFilter, string> = { all: t('history.filter.time.all'), day: t('history.filter.time.day'), week: t('history.filter.time.week'), month: t('history.filter.time.month') }
   const branchFilterLabel = branchFilter.length === 0 ? t('history.filter.branchAll') : branchFilter.length === 1 ? branchFilter[0] : t('history.filter.branchSelected', { count: branchFilter.length })
+  const selectViewForPalette = (view: WorkspaceView) => {
+    setRepositoryManagerOpen(false)
+    setWorkspaceView(view)
+  }
+  const paletteQuery = query.trim().toLocaleLowerCase()
+  const paletteCommands = ([
+    { key: 'fetch', icon: ChevronsDown, label: t('shell.fetch'), run: () => void handleFetch() },
+    { key: 'pull', icon: ArrowDown, label: t('shell.pull'), run: () => { if (repository) void handlePullBranch(repository.branch) } },
+    { key: 'push', icon: ArrowUp, label: t('shell.push'), run: () => void handlePush() },
+    { key: 'branch', icon: GitBranchPlus, label: t('shell.newBranch'), run: () => openCreateBranchDialog() },
+    { key: 'stash', icon: Archive, label: t('shell.toolbarStash'), run: () => void handleStashAll() },
+    { key: 'changes', icon: FileDiff, label: t('tab.changes'), run: () => selectViewForPalette('changes') },
+    { key: 'historyEdit', icon: ListTodo, label: t('tab.historyEdit'), run: () => setHistoryEditOpen(true) },
+    { key: 'options', icon: SlidersHorizontal, label: t('shell.optionsTitle'), run: openOptionsFromPalette },
+    { key: 'projects', icon: FolderGit2, label: t('nav.repositories'), run: () => setRepositoryManagerOpen(true) },
+    { key: 'preferences', icon: Settings2, label: t('menu.app.preferences'), run: () => openPreferences('general') },
+  ] as Array<{ key: string; icon: typeof Search; label: string; run: () => void }>).filter((item) => !paletteQuery || item.label.toLocaleLowerCase().includes(paletteQuery)).slice(0, 8)
+  const paletteBranches = paletteQuery
+    ? availableBranches.filter((branch) => branch.toLocaleLowerCase().includes(paletteQuery)).slice(0, 6)
+    : []
+  const paletteRuns: Array<() => void> = [
+    ...paletteCommands.map((item) => () => { closePalette(); item.run() }),
+    ...paletteBranches.map((branch) => () => { closePalette(); void handleJumpBranch(branch) }),
+    ...paletteCommits.map((commit) => () => { closePalette(); jumpToCommit(commit.id) }),
+  ]
+  const paletteCommandOffset = 0
+  const paletteBranchOffset = paletteCommands.length
+  const paletteCommitOffset = paletteCommands.length + paletteBranches.length
   return <main className={`app-shell ${resolvedTheme === 'light' ? 'theme-light' : ''} ${panelResizing === 'details' ? 'panel-resizing-vertical' : panelResizing ? 'panel-resizing' : ''}`}>
     {repository && !repositoryManagerOpen && <>
       <div className={`sidebar-shell ${sidebarCollapsed ? 'collapsed' : ''}`} style={{ width: sidebarCollapsed ? 0 : sidebarWidth, flexBasis: sidebarCollapsed ? 0 : sidebarWidth }}>
-        <Sidebar repository={repository} structureRepository={structureRepository} parentRepository={parentRepository} recentRepositories={recentRepositories} favorites={favoriteRepositories} onToggleFavorite={toggleFavorite} onManageRepositories={() => setRepositoryManagerOpen(true)} openingRepository={openingRepository} structureSelection={structureSelection} repositorySwitcherSignal={repositorySwitcherSignal} onOpenRepository={handleOpenRepository} onOpenRepositoryPath={handleOpenRepositoryPath} onOpenSubmodulePath={handleOpenSubmodulePath} onReturnToParentRepository={handleReturnToParentRepository} onCreateBranch={openCreateBranchDialog} onDeleteBranchPrefix={(prefix) => void handleDeleteBranchPrefix(prefix)} onJumpBranch={handleJumpBranch} onSwitchBranch={(branch) => void handleSwitchBranch(branch)} onPullBranch={(branch) => void handlePullBranch(branch)} onMergeBranch={(branch) => void handleMergeReference(branch)} onDeleteBranch={(branch) => void handleDeleteBranch(branch)} onCopyBranch={(branch) => void copyText(branch, t('shell.copiedBranch', { branch }))} onSelectView={(view) => { setRepositoryManagerOpen(false); setWorkspaceView(view) }} onSelectStructure={(selection) => { setRepositoryManagerOpen(false); setStructureSelection(selection); setWorkspaceView('structure') }} onOpenGitConfig={() => setGitConfigOpen(true)} onOpenCommandLog={() => setCommandLogOpen(true)} onOpenUpdates={() => openPreferences('updates')} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} sidebarGroups={sidebarGroups} onToggleGroup={(key) => setSidebarGroups((value) => ({ ...value, [key]: !value[key] }))} onSelectStash={handleSelectStash}/>
+        <Sidebar repository={repository} structureRepository={structureRepository} openingRepository={openingRepository} structureSelection={structureSelection} onOpenRepository={handleOpenRepository} onOpenRepositoryPath={handleOpenRepositoryPath} onOpenSubmodulePath={handleOpenSubmodulePath} onCreateBranch={openCreateBranchDialog} onDeleteBranchPrefix={(prefix) => void handleDeleteBranchPrefix(prefix)} onJumpBranch={handleJumpBranch} onSwitchBranch={(branch) => void handleSwitchBranch(branch)} onPullBranch={(branch) => void handlePullBranch(branch)} onMergeBranch={(branch) => void handleMergeReference(branch)} onDeleteBranch={(branch) => void handleDeleteBranch(branch)} onCopyBranch={(branch) => void copyText(branch, t('shell.copiedBranch', { branch }))} onSelectView={(view) => { setRepositoryManagerOpen(false); setWorkspaceView(view) }} onSelectStructure={(selection) => { setRepositoryManagerOpen(false); setStructureSelection(selection); setWorkspaceView('structure') }} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} sidebarGroups={sidebarGroups} onToggleGroup={(key) => setSidebarGroups((value) => ({ ...value, [key]: !value[key] }))} onSelectStash={handleSelectStash} workspaceView={workspaceView} onOpenMore={(anchor) => setToolsMenu(anchor)}/>
       </div>
       <span className={`panel-resizer sidebar-resizer ${sidebarCollapsed ? 'hidden' : ''} ${panelResizing === 'sidebar' ? 'active' : ''}`} role="separator" aria-label={t('shell.sidebarResizer')} onPointerDown={(event) => beginPanelResize('sidebar', event)}/>
     </>}
-    {repository && !repositoryManagerOpen && <nav className="activity-rail" aria-label={t('nav.railLabel')}>
-      <button className={`rail-btn ${workspaceView === 'history' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('history') }} title={t('tab.historyTitle')} aria-label={t('tab.history')}><GitCommitHorizontal size={18}/></button>
-      <button className={`rail-btn ${workspaceView === 'changes' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('changes') }} title={t('tab.changesTitle')} aria-label={t('tab.changes')}><FileDiff size={18}/>{Boolean(repository.files.length) && <small className="rail-badge">{repository.files.length}</small>}</button>
-      <button className={`rail-btn ${workspaceView === 'tree' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('tree') }} title={t('tab.treeTitle')} aria-label={t('tab.tree')}><FolderTree size={18}/></button>
-      <button className={`rail-btn ${workspaceView === 'search' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('search') }} title={t('tab.searchTitle')} aria-label={t('tab.search')}><Search size={18}/></button>
-      <button className={`rail-btn ${workspaceView === 'recovery' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('recovery') }} title={t('tab.recoveryTitle')} aria-label={t('tab.recovery')}><History size={18}/></button>
-      <button className={`rail-btn ${workspaceView === 'compare' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setCompareBase(null); setWorkspaceView('compare') }} title={t('tab.compareTitle')} aria-label={t('tab.compare')}><GitCompareArrows size={18}/></button>
-      <button className={`rail-btn ${workspaceView === 'merge' ? 'active' : ''}`} onClick={() => { setRepositoryManagerOpen(false); setWorkspaceView('merge') }} title={t('tab.mergeTitle')} aria-label={t('tab.merge')}><GitMerge size={18}/></button>
-      {repository.operation && <button className={`rail-btn ${workspaceView === 'operation' ? 'active' : ''}`} onClick={() => setWorkspaceView('operation')} title={t('tab.operationTitle')} aria-label={t('tab.operationTitle')}><CircleDot size={18}/><small className="rail-badge">{repository.operation.conflicts.length || repository.operation.currentStep || '!'}</small></button>}
-      <span className="rail-spacer" aria-hidden="true"/>
-      <button className={`rail-btn ${['remotes', 'lfs', 'gitflow', 'credentials', 'hosting', 'terminal'].includes(workspaceView) ? 'active' : ''}`} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setToolsMenu({ x: rect.right + 6, y: rect.top }) }} title={t('nav.toolsRail')} aria-label={t('nav.toolsRail')} aria-haspopup="menu" aria-expanded={Boolean(toolsMenu)}><Wrench size={18}/></button>
-      <button className={`rail-btn ${repositoryManagerOpen ? 'active' : ''}`} onClick={() => setRepositoryManagerOpen(true)} title={t('nav.repositories')} aria-label={t('nav.repositories')}><FolderGit2 size={18}/></button>
-    </nav>}
     <div className={`workspace ${repository && !repositoryManagerOpen ? '' : 'empty-repository'}`}>
-      {repository && !repositoryManagerOpen && <header className="topbar">
-        <div className="toolbar-actions">
-          <button className="toolbar-act" onClick={() => void handleFetch()} disabled={!repository || Boolean(activeOperation)} title={fetching ? t('shell.cancelFetchTitle') : t('shell.fetchTitle')}><RefreshCw size={16} className={fetching ? 'spin' : ''}/><span>{fetching ? t('shell.fetching') : t('shell.fetch')}</span></button>
-          <button className="toolbar-act" onClick={() => repository && void handlePullBranch(repository.branch)} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : repository?.behind ? t('shell.pullTitleBehind', { count: repository.behind }) : t('shell.pullTitle')}>{activeOperation?.key === 'pull' ? <RefreshCw className="spin" size={16}/> : <CloudDownload size={16}/>}<span>{activeOperation?.key === 'pull' ? t('shell.pulling') : t('shell.pull')}</span>{Boolean(repository?.behind) && <small className="sync-count pull-count">{repository!.behind}</small>}</button>
-          <button className="toolbar-act" onClick={() => void handlePush()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : repository?.ahead ? t('shell.pushTitleAhead', { count: repository.ahead }) : t('shell.pushTitle')}>{activeOperation?.key === 'push' ? <RefreshCw className="spin" size={16}/> : <CloudUpload size={16}/>}<span>{activeOperation?.key === 'push' ? t('shell.pushing') : t('shell.push')}</span>{Boolean(repository?.ahead) && <small className="sync-count push-count">{repository!.ahead}</small>}</button>
-          <button className="toolbar-act" onClick={() => void handleStashAll()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={t('shell.toolbarStashTitle')}><Archive size={16}/><span>{t('shell.toolbarStash')}</span></button>
-          <span className="toolbar-sep" aria-hidden="true"/>
-          <button className="toolbar-act" onClick={() => openCreateBranchDialog()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={t('shell.newBranchTitle')}><GitBranchPlus size={16}/><span>{t('shell.newBranch')}</span></button>
+      {repository && !repositoryManagerOpen && <header className={`titlebar ${isMacPlatform && sidebarCollapsed ? 'mac-lights' : ''}`} data-tauri-drag-region>
+        <div className="titlebar-leading">
+          {sidebarCollapsed && <Button variant="icon" className="titlebar-expand" onClick={() => setSidebarCollapsed(false)} title={t('common.expandSidebar')} aria-label={t('common.expandSidebar')}><PanelLeftOpen size={16}/></Button>}
+          <RepositoryQuickSwitcher variant="titlebar" favorites={favoriteRepositories} onToggleFavorite={toggleFavorite} onManageRepositories={() => setRepositoryManagerOpen(true)} repository={repository} parentRepository={parentRepository} recentRepositories={recentRepositories} openingRepository={openingRepository} openSignal={repositorySwitcherSignal} onOpenRepository={handleOpenRepository} onOpenRepositoryPath={handleOpenRepositoryPath} onOpenSubmodulePath={handleOpenSubmodulePath} onReturnToParentRepository={handleReturnToParentRepository}/>
         </div>
         {(parentRepository || rootRepository) && <div className="branch-context branch-context-chips">{parentRepository && <button className="parent-repository-chip" onClick={() => void handleReturnToParentRepository()} title={t('shell.parentRepoTitle', { path: parentRepository.path })}><ArrowLeft size={13}/><Box size={13}/><span>{parentRepository.name}</span></button>}{rootRepository && <button className="parent-repository-chip root-repository-chip" onClick={() => void handleReturnToRootRepository()} title={t('shell.rootRepoTitle', { path: rootRepository.path })}><FolderGit2 size={13}/><span>{t('shell.rootRepoLabel', { name: rootRepository.name })}</span></button>}</div>}
-          <div className={`global-search ${query ? 'has-query' : ''}`}><Search size={16}/><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && workspaceView === 'history') { event.preventDefault(); setSearchAction((current) => ({ sequence: current.sequence + 1, direction: event.shiftKey ? -1 : 1 })) } }} placeholder={workspaceView === 'tags' ? t('shell.searchPlaceholderTags') : repository ? t('shell.searchPlaceholderCommits') : t('shell.searchPlaceholderNoRepository')} disabled={!repository}/>{query ? <><span className="search-result-count">{workspaceView === 'tags' ? t('shell.tagCount', { count: tagSearchCount }) : searchSummary.total ? `${searchSummary.current || 1}/${searchSummary.total}` : '0/0'}</span>{workspaceView === 'history' && <><button type="button" onClick={() => setSearchAction((current) => ({ sequence: current.sequence + 1, direction: -1 }))} disabled={!searchSummary.total} title={t('shell.searchPrevious')}><ChevronUp size={13}/></button><button type="button" onClick={() => setSearchAction((current) => ({ sequence: current.sequence + 1, direction: 1 }))} disabled={!searchSummary.total} title={t('shell.searchNext')}><ChevronDown size={13}/></button><button type="button" className={searchMode === 'filter' ? 'active' : ''} onClick={() => setSearchMode((current) => current === 'locate' ? 'filter' : 'locate')} title={searchMode === 'locate' ? t('shell.searchFilterOn') : t('shell.searchFilterOff')}><ListFilter size={13}/></button></>}<button type="button" onClick={() => setQuery('')} title={t('shell.searchClear')}><X size={13}/></button></> : <kbd>⌘ F</kbd>}</div>
-          <div className="top-actions">
-            {sidebarCollapsed && <Button variant="icon" className="panel-toggle" onClick={() => setSidebarCollapsed(false)} title={t('common.expandSidebar')}><PanelLeftOpen size={17}/></Button>}
-            <Button variant="icon" onClick={() => setShortcutOpen(true)} title={t('shell.shortcuts')}><Command size={17}/></Button>
-            <Button variant="icon" className="force-push-trigger" onClick={() => setForcePushOpen(true)} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : t('shell.forcePushTitle')}><AlertTriangle size={16}/></Button>
-            <Button variant="icon" onClick={() => setPreference('theme', nextThemePreference[theme])} title={t('shell.themeToggleTitle', { current: t(`preferences.theme.${theme}`), resolved: t(`preferences.theme.${resolvedTheme}`), next: t(`preferences.theme.${nextThemePreference[theme]}`) })}>{resolvedTheme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</Button>
-            <Button ref={notificationButtonRef} variant="icon" className="notification" active={notificationOpen} onClick={() => setNotificationOpen((value) => !value)} title={t('shell.notifications')}><Bell size={17}/><span/></Button>
-            {notificationOpen && <div ref={notificationPopoverRef} className="notification-popover">
-              <div className="popover-heading"><strong>{t('shell.notifications')}</strong><button onClick={() => setNotificationOpen(false)} title={t('shell.closeNotifications')}><X size={13}/></button></div>
-              <div className="notification-item unread"><span/><div><strong>{repository ? t('shell.repoHealthy') : t('shell.noRepository')}</strong><small>{repository ? t('shell.repoAheadBehind', { branch: repository.branch, ahead: repository.ahead ?? 0, behind: repository.behind ?? 0 }) : t('shell.startHint')}</small></div></div>
-              <div className="notification-item"><span/><div><strong>{repository ? (autoFetchEnabled ? t('shell.autoFetchOn') : t('shell.autoFetchOff')) : t('shell.autoFetchWaiting')}</strong><small>{repository ? (autoFetchEnabled ? t('shell.autoFetchIntervalHint', { count: fetchIntervalMinutes }) : t('shell.autoFetchDisabledHint')) : t('shell.autoFetchPendingHint')}</small></div></div>
-              <div className="notification-item"><span/><div><strong>{t('shell.submodules')}</strong><small>{repository ? t('shell.submodulesSynced', { count: repository.submoduleCount }) : t('shell.noRepoData')}</small></div></div>
-            </div>}
+        <div className="titlebar-caps">
+          <button className="cap" onClick={openPalette} title={t('shell.searchPaletteTitle')} aria-label={t('shell.searchPaletteTitle')}><Search size={16}/></button>
+          <button className="cap cap-quick-pull" onClick={() => repository && void handlePullBranch(repository.branch)} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : repository?.behind ? t('shell.pullTitleBehind', { count: repository.behind }) : t('shell.pullTitle')} aria-label={t('shell.pull')}>
+            {Boolean(repository?.behind) && <span className="cap-count">{repository!.behind}</span>}
+            {activeOperation?.key === 'pull' ? <RefreshCw size={16} className="spin"/> : <CloudDownload size={16}/>}
+          </button>
+          {repository.operation && <button className="cap cap-operation" onClick={() => setWorkspaceView('operation')} title={t('tab.operationTitle')}><CircleDot size={15}/><span>{repository.operation.label}{repository.operation.conflicts.length ? ` · ${t('shell.operationConflicts', { count: repository.operation.conflicts.length })}` : ''}</span></button>}
+          <div className="cap-group">
+            <button onClick={() => openCreateBranchDialog()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={t('shell.newBranchTitle')} aria-label={t('shell.newBranch')}><GitBranchPlus size={16}/></button>
+            <button onClick={() => void handleStashAll()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={t('shell.toolbarStashTitle')} aria-label={t('shell.toolbarStash')}><Archive size={16}/></button>
           </div>
-        </header>
-      }
+          <button className={`cap ${optionsMenu ? 'open' : ''}`} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setOptionsMenu(optionsMenu ? null : { x: Math.max(8, rect.right - 272), y: rect.bottom + 6 }) }} title={t('shell.optionsTitle')} aria-label={t('shell.optionsTitle')} aria-haspopup="dialog" aria-expanded={Boolean(optionsMenu)}><SlidersHorizontal size={16}/></button>
+          <div className="cap-group">
+            <button onClick={() => void handleFetch()} disabled={!repository || Boolean(activeOperation)} title={fetching ? t('shell.cancelFetchTitle') : t('shell.fetchTitle')} aria-label={t('shell.fetch')}>{fetching ? <RefreshCw size={16} className="spin"/> : <ChevronsDown size={16}/>}</button>
+            <button onClick={() => repository && void handlePullBranch(repository.branch)} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : t('shell.pullTitle')} aria-label={t('shell.pull')}>{activeOperation?.key === 'pull' ? <RefreshCw size={16} className="spin"/> : <ArrowDown size={16}/>}</button>
+            <button onClick={() => void handlePush()} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)} title={repository?.operation ? t('shell.finishOperationFirstTitle') : repository?.ahead ? t('shell.pushTitleAhead', { count: repository.ahead }) : t('shell.pushTitle')} aria-label={t('shell.push')}>{activeOperation?.key === 'push' ? <RefreshCw size={16} className="spin"/> : <ArrowUp size={16}/>}{Boolean(repository?.ahead) && <span className="cap-count cap-count-push">{repository!.ahead}</span>}</button>
+          </div>
+        </div>
+      </header>}
       {repository && !repositoryManagerOpen ? <>
       {toolsMenu && <ContextMenu x={toolsMenu.x} y={toolsMenu.y} onClose={() => setToolsMenu(null)}>
-        <div className="context-menu-title"><Wrench size={13}/><span>{t('shell.toolsMenuTitle')}</span></div>
+        <div className="context-menu-title"><Ellipsis size={13}/><span>{t('shell.toolsMenuTitle')}</span></div>
+        <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('merge') }}><GitMerge size={14}/><span>{t('tab.merge')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setHistoryEditOpen(true) }} disabled={Boolean(repository.operation) || Boolean(activeOperation)}><ListTodo size={14}/><span>{t('tab.historyEdit')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('stash') }}><Archive size={14}/><span>{t('tab.stash')}</span></button>
+        <div className="context-menu-separator"/>
         <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('remotes') }}><Cloud size={14}/><span>{t('nav.remotes')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('tags') }}><Tag size={14}/><span>{t('nav.tags')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setStructureSelection({ kind: 'worktrees' }); setRepositoryManagerOpen(false); setWorkspaceView('structure') }}><FolderGit2 size={14}/><span>{t('menu.repo.worktrees')}</span></button>
         <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('lfs') }}><Box size={14}/><span>{t('nav.lfs')}</span></button>
-        <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('gitflow') }}><GitMerge size={14}/><span>{t('nav.gitflow')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('gitflow') }}><GitFork size={14}/><span>{t('nav.gitflow')}</span></button>
         <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('credentials') }}><KeyRound size={14}/><span>{t('nav.credentials')}</span></button>
         <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('hosting') }}><GitPullRequest size={14}/><span>{t('nav.hosting')}</span></button>
         <button onClick={() => { setToolsMenu(null); setRepositoryManagerOpen(false); setWorkspaceView('terminal') }}><SquareTerminal size={14}/><span>{t('nav.terminal')}</span></button>
+        <div className="context-menu-separator"/>
+        <button onClick={() => { setToolsMenu(null); setForcePushOpen(true) }} disabled={!repository || Boolean(activeOperation) || Boolean(repository.operation)}><AlertTriangle size={14}/><span>{t('shell.forcePush')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setCommandLogOpen(true) }}><TerminalSquare size={14}/><span>{t('nav.commandLog')}</span></button>
+        <button onClick={() => { setToolsMenu(null); setGitConfigOpen(true) }}><Settings2 size={14}/><span>{t('nav.gitConfig')}</span></button>
+        <button onClick={() => { setToolsMenu(null); openPreferences('updates') }}><Download size={14}/><span>{t('nav.updates')}</span></button>
+        <button onClick={() => { setToolsMenu(null); openPreferences('general') }}><Settings2 size={14}/><span>{t('menu.app.preferences')}</span></button>
       </ContextMenu>}
-      {filterMenu && <ContextMenu x={filterMenu.x} y={filterMenu.y} onClose={() => setFilterMenu(null)}>
-        {filterMenu.kind === 'branch' ? <><div className="context-menu-title"><ListFilter size={13}/><span>{t('history.filter.byBranch')}</span></div><div className="context-menu-options"><button className={branchFilter.length === 0 ? 'selected-option' : ''} onClick={() => { setBranchFilter([]); setFilterMenu(null) }}><Check size={14}/><span>{t('history.filter.branchAll')}</span></button>{availableBranches.map((branch) => <label className="history-filter-option" key={branch}><input type="checkbox" checked={branchFilter.includes(branch)} onChange={() => setBranchFilter((values) => toggleFilterValue(values, branch))}/><GitBranch size={14}/><span>{branch}</span></label>)}</div></> : <><div className="context-menu-title"><Clock3 size={13}/><span>{t('history.filter.byTime')}</span></div>{(['all', 'day', 'week', 'month'] as TimeFilter[]).map((value) => <button className={timeFilter === value ? 'selected-option' : ''} key={value} onClick={() => { setTimeFilter(value); setFilterMenu(null) }}><Clock3 size={14}/><span>{timeFilterLabels[value]}</span></button>)}</>}
+      {optionsMenu && <ContextMenu x={optionsMenu.x} y={optionsMenu.y} onClose={() => setOptionsMenu(null)} className="options-menu">
+        <div className="context-menu-title"><SlidersHorizontal size={13}/><span>{t('shell.optionsTitle')}</span></div>
+        <div className="options-section">
+          <div className="options-head">{t('shell.optionsColumns')}</div>
+          <label className="options-row"><input type="checkbox" checked={visibleColumns.time !== false} onChange={(event) => setVisibleColumns((value) => ({ ...value, time: event.target.checked }))}/><span>{t('history.column.time')}</span></label>
+          <label className="options-row"><input type="checkbox" checked={visibleColumns.hash} onChange={(event) => setVisibleColumns((value) => ({ ...value, hash: event.target.checked }))}/><span>Hash</span></label>
+          <label className="options-row"><input type="checkbox" checked={visibleColumns.committer ?? true} onChange={(event) => setVisibleColumns((value) => ({ ...value, committer: event.target.checked }))}/><span>{t('history.column.committer')}</span></label>
+        </div>
+        <div className="options-section">
+          <div className="options-head">{t('history.filter.byBranch')}</div>
+          <div className="options-scroll">
+            <label className="options-row"><input type="checkbox" checked={branchFilter.length === 0} onChange={() => setBranchFilter([])}/><span>{t('history.filter.branchAll')}</span></label>
+            {availableBranches.map((branch) => <label className="options-row" key={branch}><input type="checkbox" checked={branchFilter.includes(branch)} onChange={() => setBranchFilter((values) => toggleFilterValue(values, branch))}/><span>{branch}</span></label>)}
+          </div>
+        </div>
+        <div className="options-section">
+          <div className="options-head">{t('history.filter.committerMulti')}</div>
+          <div className="options-scroll">
+            <label className="options-row"><input type="checkbox" checked={committerFilter.length === 0} onChange={() => setCommitterFilter([])}/><span>{t('history.filter.allCommitters')}</span></label>
+            {committers.map((committer) => <label className="options-row" key={committer}><input type="checkbox" checked={committerFilter.includes(committer)} onChange={() => setCommitterFilter((values) => toggleFilterValue(values, committer))}/><span>{committer}</span></label>)}
+          </div>
+        </div>
+        <div className="options-section">
+          <div className="options-head">{t('history.filter.byTime')}</div>
+          <div className="options-segment">{(['all', 'day', 'week', 'month'] as TimeFilter[]).map((value) => <button className={timeFilter === value ? 'active' : ''} key={value} onClick={() => setTimeFilter(value)}>{timeFilterLabels[value]}</button>)}</div>
+        </div>
+        <div className="options-section">
+          <div className="options-head">{t('shell.optionsHistory')}</div>
+          <button className="options-action" onClick={() => { setOptionsMenu(null); setHistoryEditOpen(true) }} disabled={Boolean(repository.operation) || Boolean(activeOperation)}><ListTodo size={14}/><span>{t('tab.historyEdit')}</span></button>
+          <button className="options-action" onClick={() => { setOptionsMenu(null); if (currentBranchHead) void handleUndoLastCommit(currentBranchHead) }} disabled={!currentBranchHead || Boolean(repository.operation) || Boolean(activeOperation)}><Undo2 size={14}/><span>{t('shell.undoLastCommit')}</span></button>
+        </div>
       </ContextMenu>}
       <div className={`workspace-grid ${wideDiff && diffFile !== null ? 'diff-wide' : ''} ${inspectorCollapsed ? 'inspector-collapsed' : ''}`} style={{ gridTemplateColumns: `minmax(0, 1fr) ${inspectorVisible ? 1 : 0}px ${inspectorVisible ? inspectorWidth : 0}px` }}>
         {workspaceView === 'history' && <section className="history-pane">
-          <div className="history-actionbar">
-            <Button variant="secondary" className="filter-button" active={branchFilter.length > 0} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setFilterMenu({ kind: 'branch', x: rect.right - 220, y: rect.bottom + 4 }) }} title={t('history.filter.branchTitle', { label: branchFilterLabel })}><ListFilter size={14}/><span>{branchFilterLabel}</span><ChevronDown size={12}/></Button>
-            <Button variant="secondary" className="filter-button" active={timeFilter !== 'all'} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setFilterMenu({ kind: 'time', x: rect.right - 220, y: rect.bottom + 4 }) }} title={t('history.filter.timeTitle', { label: timeFilterLabels[timeFilter] })}><Clock3 size={14}/><span>{timeFilterLabels[timeFilter]}</span><ChevronDown size={12}/></Button>
-            <span className="history-actionbar-spacer" aria-hidden="true"/>
-            <Button variant="secondary" className="history-edit-button" onClick={() => setHistoryEditOpen(true)} disabled={Boolean(repository.operation) || Boolean(activeOperation)} title={repository.operation ? t('shell.finishOperationFirstTitle') : t('tab.historyEditTitle')}><ListTodo size={14}/><span>{t('tab.historyEdit')}</span></Button>
-            <Button variant="danger" className="history-undo-button" disabled={!currentBranchHead || Boolean(repository.operation) || Boolean(activeOperation)} onClick={() => currentBranchHead && void handleUndoLastCommit(currentBranchHead)} title={t('shell.undoLastCommitTitle')}><Undo2 size={14}/><span>{t('shell.undoLastCommit')}</span></Button>
-          </div>
-          <CommitList key={repository.path} commits={activeCommits} selected={selected} onSelect={(id) => { setSelected(id); setInspectorCollapsed(false) }} query={query} searchMode={searchMode} searchAction={searchAction} onSearchSummaryChange={handleSearchSummaryChange} branchFilter={branchFilter} timeFilter={timeFilter} currentBranch={repository.branch} remoteBranches={repository.remoteBranches} branchTracking={repository.branchTracking} tags={repository.tags} stashReferences={stashReferences} inspectorCollapsed={inspectorCollapsed} onToggleInspector={() => setInspectorCollapsed((value) => !value)} onMergeCommit={(commit) => { const remote = commit.branches?.find((reference) => repository.remoteBranches.includes(reference) || repository.remoteBranches.includes(reference.replace(/^refs\/remotes\//, ''))); const normalized = remote?.replace(/^refs\/remotes\//, ''); void handleMergeReference(remote ?? commit.fullHash ?? commit.id, remote ? t('history.mergeBranchLabel', { name: normalized ?? '' }) : t('history.mergeCommitLabel', { id: commit.id })) }} onCherryPickCommit={(commit) => void handleCherryPickCommit(commit)} onResetCommit={(commit) => void handleResetCommit(commit)} onRevertCommit={(commit) => void handleRevertCommit(commit)} onRebaseCommit={(commit) => void handleRebaseCommit(commit)} onTagCommit={(commit) => void handleTagCommit(commit)} onCompareCommit={handleCompareCommit} onCopyCommit={(commit, mode) => void copyText(mode === 'hash' ? commit.fullHash ?? commit.id : formatCommitClipboard(commit, t), mode === 'hash' ? (commit.status === 'stash' ? t('history.copiedStashHash', { id: commit.id }) : t('history.copiedCommitHash', { id: commit.id })) : (commit.status === 'stash' ? t('history.copiedStashMessage') : t('history.copiedCommitMessage', { id: commit.id })))} onApplyStash={(reference) => void handleApplyStash(reference)} onPopStash={(reference) => void handlePopStash(reference)} onDropStash={(reference) => void handleDropStash(reference)} historyStream={historyStream} onLoadMoreHistory={() => { void loadNextHistoryPage() }}/>
+          <CommitList key={repository.path} commits={activeCommits} selected={selected} onSelect={jumpToCommit} query={query} searchMode={searchMode} searchAction={searchAction} onSearchSummaryChange={handleSearchSummaryChange} branchFilter={branchFilter} timeFilter={timeFilter} committerFilter={committerFilter} visibleColumns={visibleColumns} currentBranch={repository.branch} remoteBranches={repository.remoteBranches} branchTracking={repository.branchTracking} tags={repository.tags} stashReferences={stashReferences} inspectorCollapsed={inspectorCollapsed} onToggleInspector={() => setInspectorCollapsed((value) => !value)} onMergeCommit={(commit) => { const remote = commit.branches?.find((reference) => repository.remoteBranches.includes(reference) || repository.remoteBranches.includes(reference.replace(/^refs\/remotes\//, ''))); const normalized = remote?.replace(/^refs\/remotes\//, ''); void handleMergeReference(remote ?? commit.fullHash ?? commit.id, remote ? t('history.mergeBranchLabel', { name: normalized ?? '' }) : t('history.mergeCommitLabel', { id: commit.id })) }} onCherryPickCommit={(commit) => void handleCherryPickCommit(commit)} onResetCommit={(commit) => void handleResetCommit(commit)} onRevertCommit={(commit) => void handleRevertCommit(commit)} onRebaseCommit={(commit) => void handleRebaseCommit(commit)} onTagCommit={(commit) => void handleTagCommit(commit)} onCompareCommit={handleCompareCommit} onCopyCommit={(commit, mode) => void copyText(mode === 'hash' ? commit.fullHash ?? commit.id : formatCommitClipboard(commit, t), mode === 'hash' ? (commit.status === 'stash' ? t('history.copiedStashHash', { id: commit.id }) : t('history.copiedCommitHash', { id: commit.id })) : (commit.status === 'stash' ? t('history.copiedStashMessage') : t('history.copiedCommitMessage', { id: commit.id })))} onApplyStash={(reference) => void handleApplyStash(reference)} onPopStash={(reference) => void handlePopStash(reference)} onDropStash={(reference) => void handleDropStash(reference)} historyStream={historyStream} onLoadMoreHistory={() => { void loadNextHistoryPage() }}/>
+          {repository.files.length > 0 && <div className="dirty-capsule" role="status">
+            <FileDiff size={16}/>
+            <span className="dirty-label">{t('shell.dirtyCount', { count: repository.files.length })}</span>
+            <button onClick={() => void handleStageAll()}>{t('shell.stageAll')}</button>
+            <button onClick={() => void handleDiscardAll()}>{t('shell.dirtyDiscard')}</button>
+            <button className="dirty-primary" onClick={() => setWorkspaceView('changes')}>{t('menu.repo.commit')}</button>
+          </div>}
           {diffFile !== null && <div className="history-diff-overlay"><DiffPanel files={selectedCommitFiles} repositoryPath={repository.path} wide={wideDiff} onWideChange={setWideDiff} initialFile={diffFile} onActiveFileChange={setDiffFile} hideFileList loadRows={loadSelectedCommitDiff} loadImageDiff={selectedWorkingTree ? undefined : (filePath) => loadImageFileDiff(repository.path, selectedCommit.parents?.[0] ?? selectedCommit.parent ?? selectedStatsKey, selectedCommitBase.id, filePath)} onOpenFileExternally={(filePath) => { void openRevisionFileExternally(repository.path, selectedCommitBase.id, filePath).then(() => setRepositoryNotice(t('shell.exportedCopy', { path: filePath }))).catch((reason) => setRepositoryNotice(String(reason))) }} onOpenLineHistory={(path, line, side) => setHistoryTarget({ path, line, tab: 'line', revision: selectedWorkingTree ? (side === 'old' ? selectedCommit.parent : undefined) : side === 'old' ? (selectedCommit.parents?.[0] ?? selectedCommit.parent ?? selectedStatsKey) : selectedStatsKey })} review={commitReviewWiring} onClose={() => { setDiffFile(null); setWideDiff(false) }}/></div>}
           {historyConflictPath && repository.operation && <div className="history-diff-overlay history-operation-overlay"><Suspense fallback={<section className="workspace-empty"><RefreshCw className="spin" size={28}/><strong>{t('shell.loadingConflictEditor')}</strong></section>}><OperationPanel repository={repository} onSnapshot={handleSnapshot} onNotice={setRepositoryNotice} initialPath={historyConflictPath} onReturnToChanges={() => { setHistoryConflictPath(null); setOperationPath(null) }} onClose={() => { setHistoryConflictPath(null); setOperationPath(null) }}/></Suspense></div>}
         </section>}
@@ -1651,7 +1640,12 @@ export default function App() {
         {workspaceView === 'hosting' && <HostingPanel repositoryPath={repository.path} confirm={confirm} onNotice={setRepositoryNotice}/>}
         {workspaceView === 'terminal' && <TerminalPanel repositoryPath={repository.path} onNotice={setRepositoryNotice}/>}
          {workspaceView === 'operation' && <Suspense fallback={<section className="workspace-empty"><RefreshCw className="spin" size={28}/><strong>{t('shell.loadingConflictEditor')}</strong><span>{t('shell.loadingConflictEditorHint')}</span></section>}><OperationPanel repository={repository} onSnapshot={handleSnapshot} onNotice={setRepositoryNotice} initialPath={operationPath} onReturnToChanges={() => setWorkspaceView('changes')} onClose={() => setWorkspaceView('history')}/></Suspense>}
-        {workspaceView === 'changes' && (
+        {workspaceView === 'changes' && <section className="tool-page">
+          <div className="tool-page-header">
+            <button className="tool-page-back" onClick={() => setWorkspaceView('history')} title={t('common.back')} aria-label={t('common.back')}><ArrowLeft size={16}/></button>
+            <b>{t('tab.changes')}</b>
+            <small>{t('tab.changesTitle')}</small>
+          </div>
           <StagingPage
             repository={repository}
             undoCommitMessage={undoCommitMessage}
@@ -1662,7 +1656,7 @@ export default function App() {
              onOpenLineHistory={(path, line) => setHistoryTarget({ path, line, tab: 'line', revision: 'HEAD' })}
              onOpenConflict={(path) => { setOperationPath(path); setHistoryConflictPath(path); setSelected(WORKING_TREE_COMMIT_ID); setWorkspaceView('history') }}
            />
-        )}
+        </section>}
         {workspaceView === 'stash' && <StashPage repository={repository} onSelectStash={handleSelectStash} onSnapshot={(snapshot) => {
           handleSnapshot(snapshot)
           if (snapshot.operation) {
@@ -1716,11 +1710,37 @@ export default function App() {
           </section>
         </section>}
       </div>
-      <footer className="statusbar">
-        <div><span className={repository.operation ? 'status-warning' : 'status-ok'}>{repository.operation ? <AlertTriangle size={11}/> : <Check size={11}/>}</span><span>{repository.operation?.label ?? t('shell.repoHealthy')}</span><span className="status-separator"/><GitBranch size={12}/><span>{repository.operation?.originalBranch ?? repository.branch}</span><span>↑{repository.ahead}</span><span>↓{repository.behind}</span></div>
-        <div ref={autoFetchRef} className="statusbar-secondary"><button className="status-command-log" onClick={() => setCommandLogOpen(true)} title={t('shell.commandLogTitle')}><TerminalSquare size={12}/><span>{t('shell.commandLog')}</span></button><span className="status-separator"/><button className={`status-fetch-control ${autoFetchOpen ? 'active' : ''}`} onClick={() => setAutoFetchOpen((value) => !value)} aria-expanded={autoFetchOpen} aria-haspopup="dialog" title={t('shell.autoFetchConfig')}><TimerReset size={12}/><span>{autoFetchEnabled ? t('shell.autoFetchStatusOn', { count: fetchIntervalMinutes }) : t('shell.autoFetchStatusOff')}</span></button><span className="status-separator"/><Box size={12}/><span>{t('shell.submodulesSynced', { count: repository.submoduleCount })}</span><span className="status-separator"/><Code2 size={12}/><span>UTF-8</span>{autoFetchOpen && <div className="auto-fetch-popover" role="dialog" aria-label={t('shell.ariaAutoFetchDialog')}><div className="auto-fetch-heading"><div><strong>{t('shell.autoFetchTitle')}</strong><small>{t('shell.autoFetchHint')}</small></div><Button variant="icon" onClick={() => setAutoFetchOpen(false)} title={t('common.close')}><X size={14}/></Button></div><label className="auto-fetch-toggle"><span><strong>{t('shell.autoFetchEnable')}</strong><small>{t('shell.autoFetchEnableHint')}</small></span><input type="checkbox" checked={autoFetchEnabled} onChange={(event) => setAutoFetchEnabled(event.target.checked)}/><span className="toggle-track" aria-hidden="true"><span/></span></label><div className="auto-fetch-field"><span>{t('shell.fetchInterval')}</span><CompactSelect className="auto-fetch-interval-select" value={fetchIntervalMinutes} options={[1, 5, 10, 15, 30].map((minutes) => ({ value: minutes, label: t('shell.fetchIntervalEvery', { count: minutes }) }))} onChange={setFetchIntervalMinutes} ariaLabel={t('shell.ariaFetchInterval')} disabled={!autoFetchEnabled}/></div><div className="local-polling-settings"><label className="auto-fetch-toggle"><span><strong>{t('shell.localPolling')}</strong><small>{t('shell.localPollingHint')}</small></span><input type="checkbox" checked={localPollingEnabled} onChange={(event) => setLocalPollingEnabled(event.target.checked)}/><span className="toggle-track" aria-hidden="true"><span/></span></label><div className="auto-fetch-field"><span>{t('shell.pollingInterval')}</span><CompactSelect className="auto-fetch-interval-select" value={localPollingIntervalSeconds} options={[2, 5, 10, 30].map((seconds) => ({ value: seconds, label: t('shell.pollingEvery', { count: seconds }) }))} onChange={setLocalPollingIntervalSeconds} ariaLabel={t('shell.ariaPollingInterval')} disabled={!localPollingEnabled}/></div></div><div className="auto-fetch-meta"><span>{t('shell.lastFetch')}</span><strong>{lastFetchAt ? formatDate(lastFetchAt, { hour: '2-digit', minute: '2-digit' }) : t('shell.lastFetchNever')}</strong></div><Button variant="secondary" className="auto-fetch-now" onClick={() => void handleFetch()} disabled={fetching || Boolean(activeOperation)}><RefreshCw size={13} className={fetching ? 'spin' : ''}/>{fetching ? t('shell.fetching') : t('shell.fetchNow')}</Button></div>}</div>
-      </footer></> : <RepositoryManagerPage recent={recentRepositories} favorites={favoriteRepositories} current={repository} opening={openingRepository} theme={resolvedTheme} onToggleTheme={() => setPreference('theme', nextThemePreference[theme])} onBack={() => setRepositoryManagerOpen(false)} onOpen={(path) => void handleOpenRepositoryPath(path)} onRegister={registerRepository} onToggleFavorite={toggleFavorite} onForget={forgetRepository} onNotice={setRepositoryNotice}/>}
+      </> : <ProjectsPage recent={recentRepositories} favorites={favoriteRepositories} currentPath={repository?.path ?? null} opening={openingRepository} theme={resolvedTheme} onToggleTheme={() => setPreference('theme', nextThemePreference[theme])} onOpenPreferences={() => setPreferencesOpen(true)} onOpen={(path) => void handleOpenRepositoryPath(path)} onReturn={() => setRepositoryManagerOpen(false)} onRegister={registerRepository} onToggleFavorite={toggleFavorite} onForget={forgetRepository} onNotice={setRepositoryNotice}/>}
     </div>
+    {paletteOpen && repository && !repositoryManagerOpen && <div className="search-palette" role="dialog" aria-label={t('shell.searchPaletteTitle')}>
+      <div className="search-palette-input">
+        <Search size={16}/>
+        <input ref={paletteInputRef} value={query} onChange={(event) => { setQuery(event.target.value); setPaletteIndex(0) }} onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') { event.preventDefault(); setPaletteIndex((index) => Math.min(paletteRuns.length - 1, index + 1)) }
+          else if (event.key === 'ArrowUp') { event.preventDefault(); setPaletteIndex((index) => Math.max(0, index - 1)) }
+          else if (event.key === 'Enter') { event.preventDefault(); if (paletteRuns.length) paletteRuns[Math.min(paletteIndex, paletteRuns.length - 1)]() }
+          else if (event.key === 'Escape') { event.stopPropagation(); closePalette() }
+        }} placeholder={t('shell.searchPalettePlaceholder')} aria-label={t('shell.searchPalettePlaceholder')} spellCheck={false}/>
+        <button type="button" className={searchMode === 'filter' ? 'active' : ''} onClick={() => setSearchMode((current) => current === 'locate' ? 'filter' : 'locate')} title={searchMode === 'locate' ? t('shell.searchFilterOn') : t('shell.searchFilterOff')} aria-label={searchMode === 'locate' ? t('shell.searchFilterOn') : t('shell.searchFilterOff')}><ListFilter size={14}/></button>
+        {query.trim() && searchSummary.total > 0 && <span className="search-palette-count">{searchSummary.current || 1}/{searchSummary.total}</span>}
+        <kbd>esc</kbd>
+      </div>
+      <div className="search-palette-results" role="listbox">
+        {(!query.trim() || paletteCommands.length > 0) && <div className="search-palette-group">
+          <div className="search-palette-group-label">{t('shell.paletteCommands')}</div>
+          {paletteCommands.map((item, index) => <button type="button" key={item.key} className={`search-palette-row ${paletteIndex === paletteCommandOffset + index ? 'active' : ''}`} aria-selected={paletteIndex === paletteCommandOffset + index} role="option" onMouseEnter={() => setPaletteIndex(paletteCommandOffset + index)} onClick={() => { closePalette(); item.run() }}><item.icon size={15}/><span>{item.label}</span></button>)}
+        </div>}
+        {paletteQuery && paletteBranches.length > 0 && <div className="search-palette-group">
+          <div className="search-palette-group-label">{t('shell.paletteBranches')}</div>
+          {paletteBranches.map((branch, index) => <button type="button" key={branch} className={`search-palette-row ${paletteIndex === paletteBranchOffset + index ? 'active' : ''}`} aria-selected={paletteIndex === paletteBranchOffset + index} role="option" onMouseEnter={() => setPaletteIndex(paletteBranchOffset + index)} onClick={() => { closePalette(); void handleJumpBranch(branch) }}><GitBranch size={15}/><span>{branch}</span></button>)}
+        </div>}
+        {paletteQuery && paletteCommits.length > 0 && <div className="search-palette-group">
+          <div className="search-palette-group-label">{t('shell.paletteCommits')}</div>
+          {paletteCommits.map((commit, index) => <button type="button" key={commit.id} className={`search-palette-row ${paletteIndex === paletteCommitOffset + index ? 'active' : ''}`} aria-selected={paletteIndex === paletteCommitOffset + index} role="option" onMouseEnter={() => setPaletteIndex(paletteCommitOffset + index)} onClick={() => { closePalette(); jumpToCommit(commit.id) }}><GitCommitHorizontal size={15}/><span className="search-palette-message">{commit.title}</span><small>{commit.id}</small></button>)}
+        </div>}
+        {query.trim() && paletteCommands.length === 0 && paletteBranches.length === 0 && paletteCommits.length === 0 && <div className="search-palette-empty">{t('shell.paletteEmpty')}</div>}
+      </div>
+    </div>}
     {openingRepository && <div className="repository-loading" role="status" aria-live="polite"><div><RefreshCw className="spin" size={22}/><strong>{t('shell.loadingRepository')}</strong><span>{t('shell.loadingRepositoryHint')}</span></div></div>}
     <div className={`operation-indicator ${activeOperation ? 'visible' : ''} ${activeOperation?.key === 'cherry-pick' ? 'cherry-pick' : ''}`} role="status" aria-live="polite" aria-hidden={!activeOperation}>{activeOperation && <><RefreshCw className="spin" size={17}/><div><strong>{activeOperation.label}</strong><span>{activeOperation.detail}</span></div></>}</div>
     <HistoryDrawer repositoryPath={repository?.path} filePath={historyTarget?.path ?? null} initialTab={historyTarget?.tab ?? 'history'} lineNumber={historyTarget?.line} revision={historyTarget?.revision} onClose={() => setHistoryTarget(null)}/>
@@ -1735,7 +1755,7 @@ export default function App() {
     />}
     <GitConfigDialog open={gitConfigOpen} onClose={() => setGitConfigOpen(false)} onNotice={setRepositoryNotice}/>
     <CommandLogPanel open={commandLogOpen} onClose={() => setCommandLogOpen(false)}/>
-    <PreferencesDialog open={preferencesOpen} page={preferencesPage} onClose={() => setPreferencesOpen(false)} onPageChange={setPreferencesPage}/>
+    <PreferencesDialog open={preferencesOpen} page={preferencesPage} onClose={() => setPreferencesOpen(false)} onPageChange={setPreferencesPage} autoFetch={{ enabled: autoFetchEnabled, interval: fetchIntervalMinutes, pollingEnabled: localPollingEnabled, pollingInterval: localPollingIntervalSeconds, lastFetchLabel: lastFetchAt ? formatDate(lastFetchAt, { hour: '2-digit', minute: '2-digit' }) : null, setEnabled: setAutoFetchEnabled, setInterval: setFetchIntervalMinutes, setPollingEnabled: setLocalPollingEnabled, setPollingInterval: setLocalPollingIntervalSeconds }} onOpenGitConfig={() => setGitConfigOpen(true)} onOpenCommandLog={() => setCommandLogOpen(true)} onOpenHosting={() => { setPreferencesOpen(false); setWorkspaceView('hosting') }}/>
     <ShortcutOverlay open={shortcutOpen} onClose={() => setShortcutOpen(false)}/>
     <ForcePushDialog open={forcePushOpen} branch={repository?.branch ?? ''} busy={activeOperation?.key === 'push'} onCancel={() => setForcePushOpen(false)} onConfirm={() => void handleForcePush()}/>
     {repository && <SequenceEditor open={historyEditOpen} repositoryPath={repository.path} baseRef={selectedCommitBase.parent ?? 'HEAD~10'} onClose={() => setHistoryEditOpen(false)} onChanged={() => { void loadRepository(repository.path).then(handleSnapshot).catch((reason) => setRepositoryNotice(String(reason))) }}/>}

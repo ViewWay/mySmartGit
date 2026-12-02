@@ -1,0 +1,30 @@
+/* 仓库相关对话框（克隆 / 新建 / 扫描 / 子模块）共用的输入与列表样式。
+   项目页自身的样式见 projects.css。 */
+.repository-inline-error { color: var(--danger); overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.repository-add-dialog { width: min(520px, calc(100vw - 32px)); }
+.repository-add-dialog .branch-dialog-heading > .button { margin-left: auto; }
+.repository-add-dialog form { display: flex; flex-direction: column; gap: 12px; }
+.repository-add-dialog form > label { display: flex; flex-direction: column; gap: 5px; color: var(--text-secondary); font-size: 12px; }
+
+/* 扫描仓库对话框：结果列表复用 add-dialog 的宽度与输入样式 */
+.repository-scan-dialog > label { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; color: var(--text-secondary); font-size: 12px; }
+.repository-scan-dialog > label input { width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-primary); background: var(--surface-base); font: 12px var(--font-code); }
+.repository-scan-dialog > label input:focus { outline: 1px solid var(--accent); }
+.repository-scan-spacer { flex: 1; }
+.repository-scan-results { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
+.repository-scan-summary { color: var(--text-tertiary); font-size: 12px; padding: 2px 0; }
+.repository-scan-empty { color: var(--text-tertiary); font-size: 12px; text-align: center; padding: 18px 0; }
+.repository-scan-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: 6px; cursor: pointer; font-size: 12px; }
+.repository-scan-row:hover { background: var(--surface-hover); }
+/* 复选框要挣脱 .repository-add-dialog input 的 100% 宽/34px 高，否则会把行内文本挤成 0 宽。 */
+.repository-scan-row input[type='checkbox'] { flex-shrink: 0; width: 14px; height: 14px; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.repository-scan-row-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.repository-scan-row-text strong { color: var(--text-primary); }
+.repository-scan-row-text code { color: var(--text-tertiary); font: 11px var(--font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-scan-badge { flex-shrink: 0; font-size: 10px; color: var(--text-tertiary); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0 5px; }
+.repository-add-dialog input { width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-primary); background: var(--surface-base); font: 12px var(--font-code); }
+.repository-add-dialog input:focus { outline: 1px solid var(--accent); }
+.repository-directory-input { display: flex; align-items: center; gap: 6px; }
+.repository-directory-input input { flex: 1; }
+.repository-destination { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-tertiary); background: var(--surface-base); font-size: 11px; }
+.repository-destination code { overflow-wrap: anywhere; color: var(--text-secondary); font: 11px var(--font-code); }

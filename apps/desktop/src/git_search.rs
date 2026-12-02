@@ -20,9 +20,9 @@
 
 use crate::git;
 use crate::models::{
-    CommitSearchItem, CommitSearchPage, CommitSearchQuery, CommitSearchTarget, ReplaceBackupSummary,
-    ReplacePreview, ReplacePreviewFile, ReplaceReport, RepositoryTextFile, TextReplaceQuery,
-    TextSearchMatch, TextSearchPage, TextSearchQuery,
+    CommitSearchItem, CommitSearchPage, CommitSearchQuery, CommitSearchTarget,
+    ReplaceBackupSummary, ReplacePreview, ReplacePreviewFile, ReplaceReport, RepositoryTextFile,
+    TextReplaceQuery, TextSearchMatch, TextSearchPage, TextSearchQuery,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -158,7 +158,10 @@ fn normalize_newlines(value: &str) -> String {
 
 /// manifest 里的单行取值转义：路径/模式可能包含反斜杠等字符。
 fn escape_field(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t")
+    value
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
 }
 
 fn unescape_field(value: &str) -> String {
@@ -197,25 +200,157 @@ fn validated_pattern(pattern: &str) -> Result<String, String> {
     Ok(pattern.to_string())
 }
 
-fn validated_replacement(replacement: &str, regex: bool) -> Result<String, String> {
+fn validated_replacement(replacement: &str) -> Result<String, String> {
     if replacement.chars().count() > REPLACEMENT_MAX_CHARS {
         return Err(format!("替换文本过长（上限 {REPLACEMENT_MAX_CHARS} 字符）"));
     }
     if replacement.contains('\0') || replacement.contains(['\n', '\r']) {
         return Err("替换文本不支持换行；请改用内置编辑器逐行修改".to_string());
     }
-    if regex && contains_group_reference(replacement) {
-        return Err("正则替换暂不支持捕获组引用（如 $1、\\1）：匹配位置由 Git 给出，请改用固定字符串或编辑器".to_string());
-    }
     Ok(replacement.to_string())
 }
 
-/// 匹配文本由 Git 正则引擎给出，Rust 侧只做字节切片拼接，因此不支持回填捕获组。
-fn contains_group_reference(replacement: &str) -> bool {
+/// 替换文本里引用的捕获组编号（`$N` 与 `\N`，支持多位数）。
+/// 固定字符串模式下这些写法没有特殊含义，不会走到这里。
+fn group_references(replacement: &str) -> Vec<usize> {
     let bytes = replacement.as_bytes();
-    bytes.windows(2).any(|pair| {
-        matches!(pair[0], b'$' | b'\\') && pair[1].is_ascii_digit()
-    })
+    let mut groups = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if matches!(bytes[index], b'$' | b'\\')
+            && index + 1 < bytes.len()
+            && bytes[index + 1].is_ascii_digit()
+        {
+            let mut end = index + 1;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if let Ok(group) = replacement[index + 1..end].parse::<usize>() {
+                groups.push(group);
+            }
+            index = end;
+            continue;
+        }
+        if matches!(bytes[index], b'$' | b'\\')
+            && index + 1 < bytes.len()
+            && bytes[index + 1] == bytes[index]
+        {
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    groups
+}
+
+/// 匹配文本由 Git 正则引擎给出；Rust 侧用 `regex` 在命中行上重新匹配以回填捕获组。
+fn contains_group_reference(replacement: &str) -> bool {
+    !group_references(replacement).is_empty()
+}
+
+/// 把 `$N` / `\N` 统一成 `regex::bytes` 展开语法 `${N}`；`$$` 与 `\\` 是转义后的字面量，
+/// 其余 `$`（如 `$name`）转义成 `$$` 保持字面含义。
+fn expandable_template(replacement: &str) -> String {
+    let bytes = replacement.as_bytes();
+    let mut template: Vec<u8> = Vec::with_capacity(bytes.len() + 8);
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if matches!(byte, b'$' | b'\\')
+            && index + 1 < bytes.len()
+            && bytes[index + 1].is_ascii_digit()
+        {
+            let mut end = index + 1;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            template.extend_from_slice(b"${");
+            template.extend_from_slice(&bytes[index + 1..end]);
+            template.push(b'}');
+            index = end;
+            continue;
+        }
+        if matches!(byte, b'$' | b'\\') && index + 1 < bytes.len() && bytes[index + 1] == byte {
+            // `$$` 与 `\\` 都是转义后的字面量：expand 把 `$$` 读成一个 `$`，而反斜杠在 expand 里本身就是字面量，只保留一个。
+            template.push(byte);
+            if byte == b'$' {
+                template.push(b'$');
+            }
+            index += 2;
+            continue;
+        }
+        if byte == b'$' {
+            template.extend_from_slice(b"$$");
+            index += 1;
+            continue;
+        }
+        // 其余字节原样追加（UTF-8 多字节序列逐字节复制后仍是合法 UTF-8）。
+        template.push(byte);
+        index += 1;
+    }
+    // 只插入了 ASCII 片段，原始文本仍是合法 UTF-8，所以这里不会失败。
+    String::from_utf8(template).unwrap_or_default()
+}
+
+/// 正则模式下带捕获组引用的替换：预览时在命中行上重新匹配并展开捕获组。
+struct ReplacementExpander {
+    regex: regex::bytes::Regex,
+    template: String,
+}
+
+impl ReplacementExpander {
+    fn compile(pattern: &str, replacement: &str, case_sensitive: bool) -> Result<Self, String> {
+        let regex = regex::bytes::RegexBuilder::new(pattern)
+            .case_insensitive(!case_sensitive)
+            .build()
+            .map_err(|error| {
+                format!("正则表达式无法编译（回填捕获组需要 Rust 正则引擎）：{error}")
+            })?;
+        let groups = regex.captures_len() - 1;
+        for group in group_references(replacement) {
+            if group > groups {
+                return Err(format!(
+                    "替换文本引用了不存在的捕获组 ${group}（该正则共有 {groups} 个捕获组）"
+                ));
+            }
+        }
+        Ok(Self {
+            regex,
+            template: expandable_template(replacement),
+        })
+    }
+
+    /// 在命中行上重新匹配，找到与 Git 报告位置一致的那次匹配后展开捕获组。
+    fn expand(&self, bytes: &[u8], edit: &PlanEdit) -> Result<Vec<u8>, String> {
+        let line_start = bytes[..edit.byte_offset]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map(|offset| offset + 1)
+            .unwrap_or(0);
+        let line_end = bytes[edit.byte_offset..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|offset| edit.byte_offset + offset)
+            .unwrap_or(bytes.len());
+        let line = &bytes[line_start..line_end];
+        let relative = edit.byte_offset - line_start;
+        let matched = &bytes[edit.byte_offset..edit.byte_offset + edit.byte_length];
+        for captures in self.regex.captures_iter(line) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            if whole.start() != relative || whole.as_bytes() != matched {
+                continue;
+            }
+            let mut expanded = Vec::with_capacity(whole.len() + self.template.len());
+            captures.expand(self.template.as_bytes(), &mut expanded);
+            return Ok(expanded);
+        }
+        Err(format!(
+            "第 {} 行：Rust 正则引擎与 Git 的匹配结果不一致，已跳过该文件",
+            edit.line_number
+        ))
+    }
 }
 
 /// 引用白名单：分支/标签/范围/`HEAD@{1}` 等；拒绝选项注入与其他符号。
@@ -564,8 +699,21 @@ fn page_from_commit_index(
     prefix: &str,
     offset: usize,
     page_size: usize,
-) -> Result<(Vec<String>, usize, String, Option<CommitSearchTarget>, bool, bool, Option<String>), String> {
-    let cache = index_cache().lock().map_err(|_| "搜索缓存不可用".to_string())?;
+) -> Result<
+    (
+        Vec<String>,
+        usize,
+        String,
+        Option<CommitSearchTarget>,
+        bool,
+        bool,
+        Option<String>,
+    ),
+    String,
+> {
+    let cache = index_cache()
+        .lock()
+        .map_err(|_| "搜索缓存不可用".to_string())?;
     let entry = cache
         .get(search_id)
         .ok_or_else(|| "搜索结果已过期，请重新搜索".to_string())?;
@@ -593,8 +741,22 @@ fn page_from_match_index(
     prefix: &str,
     offset: usize,
     page_size: usize,
-) -> Result<(Vec<StoredMatch>, usize, usize, String, Option<String>, bool, bool, Option<String>), String> {
-    let cache = index_cache().lock().map_err(|_| "搜索缓存不可用".to_string())?;
+) -> Result<
+    (
+        Vec<StoredMatch>,
+        usize,
+        usize,
+        String,
+        Option<String>,
+        bool,
+        bool,
+        Option<String>,
+    ),
+    String,
+> {
+    let cache = index_cache()
+        .lock()
+        .map_err(|_| "搜索缓存不可用".to_string())?;
     let entry = cache
         .get(search_id)
         .ok_or_else(|| "搜索结果已过期，请重新搜索".to_string())?;
@@ -736,7 +898,12 @@ fn configure_git(command: &mut Command, root: &Path, args: &[String]) {
 }
 
 impl GitStream {
-    fn start(root: &Path, args: &[String], delimiter: u8, max_record_bytes: usize) -> Result<Self, String> {
+    fn start(
+        root: &Path,
+        args: &[String],
+        delimiter: u8,
+        max_record_bytes: usize,
+    ) -> Result<Self, String> {
         let mut command = Command::new("git");
         configure_git(&mut command, root, args);
         let mut child = command
@@ -775,7 +942,12 @@ impl GitStream {
 
     /// 逐条消费记录：取消标志在每条记录前后都检查，字节上限在等待新数据时检查，
     /// 因此即使 Git 长时间不产出记录（如 -S 全历史扫描）取消也能及时生效。
-    fn scan<F>(&mut self, cancel: &SearchTask, budget: usize, mut visit: F) -> Result<ScanOutcome, String>
+    fn scan<F>(
+        &mut self,
+        cancel: &SearchTask,
+        budget: usize,
+        mut visit: F,
+    ) -> Result<ScanOutcome, String>
     where
         F: FnMut(&[u8]) -> Result<bool, String>,
     {
@@ -822,7 +994,10 @@ impl GitStream {
             .take()
             .map(|handle| handle.join().unwrap_or_default())
             .unwrap_or_default();
-        if self.kill_on_finish || status.success() || status.code().is_some_and(|code| accepted.contains(&code)) {
+        if self.kill_on_finish
+            || status.success()
+            || status.code().is_some_and(|code| accepted.contains(&code))
+        {
             return Ok(());
         }
         let message = String::from_utf8_lossy(&stderr).trim().to_string();
@@ -850,7 +1025,10 @@ fn pipe_reader(mut pipe: ChildStdout, sender: Sender<ReadEvent>) {
         match pipe.read(&mut chunk) {
             Ok(0) => break,
             Ok(size) => {
-                if sender.send(ReadEvent::Chunk(chunk[..size].to_vec())).is_err() {
+                if sender
+                    .send(ReadEvent::Chunk(chunk[..size].to_vec()))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -957,7 +1135,11 @@ fn commit_index_args(
         args.push("--word-regexp".into());
     }
     // 正则由 Git 自身引擎处理：-E 扩展正则 / -F 固定字符串，绝不进 shell。
-    args.push(if query.regex { "-E".into() } else { "-F".into() });
+    args.push(if query.regex {
+        "-E".into()
+    } else {
+        "-F".into()
+    });
     match query.target {
         CommitSearchTarget::CommitMessage => args.push(format!("--grep={pattern}")),
         CommitSearchTarget::CommitAuthor => args.push(format!("--author={pattern}")),
@@ -1001,7 +1183,10 @@ fn validate_commit_scope(
 }
 
 /// 全量历史搜索：先流式扫描命中提交（只留 Hash 进索引），再按页取元数据。
-pub fn search_commits(repository_path: &str, query: CommitSearchQuery) -> Result<CommitSearchPage, String> {
+pub fn search_commits(
+    repository_path: &str,
+    query: CommitSearchQuery,
+) -> Result<CommitSearchPage, String> {
     let root = git::repository_root(repository_path)?;
     let prefix = repository_prefix(&root);
     let (revisions, paths, excludes) = validate_commit_scope(&root, &query)?;
@@ -1061,7 +1246,11 @@ pub fn search_commits(repository_path: &str, query: CommitSearchQuery) -> Result
         bytes: total * 41,
         sequence: 0,
     });
-    let page_size = clamp_page(query.page_size, DEFAULT_COMMIT_PAGE_SIZE, MAX_COMMIT_PAGE_SIZE);
+    let page_size = clamp_page(
+        query.page_size,
+        DEFAULT_COMMIT_PAGE_SIZE,
+        MAX_COMMIT_PAGE_SIZE,
+    );
     Ok(build_commit_page(
         &root,
         search_id,
@@ -1112,15 +1301,24 @@ fn build_commit_page(
 /// 按提交 Hash 精确定位：走 rev-parse 校验，不受提交图谱窗口限制。
 fn hash_lookup_page(root: &Path, query: &CommitSearchQuery) -> Result<CommitSearchPage, String> {
     let raw = query.pattern.trim();
-    let page_size = clamp_page(query.page_size, DEFAULT_COMMIT_PAGE_SIZE, MAX_COMMIT_PAGE_SIZE);
-    let (items, total, notice) = if raw.len() < 4 || raw.len() > 40 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        (Vec::new(), 0, Some("提交 Hash 搜索需要 4-40 位十六进制字符".to_string()))
-    } else {
-        match resolve_commit_object(root, raw) {
-            Ok(hash) => (commit_items(root, &[hash])?, 1, None),
-            Err(_) => (Vec::new(), 0, Some("仓库中不存在该提交 Hash".to_string())),
-        }
-    };
+    let page_size = clamp_page(
+        query.page_size,
+        DEFAULT_COMMIT_PAGE_SIZE,
+        MAX_COMMIT_PAGE_SIZE,
+    );
+    let (items, total, notice) =
+        if raw.len() < 4 || raw.len() > 40 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            (
+                Vec::new(),
+                0,
+                Some("提交 Hash 搜索需要 4-40 位十六进制字符".to_string()),
+            )
+        } else {
+            match resolve_commit_object(root, raw) {
+                Ok(hash) => (commit_items(root, &[hash])?, 1, None),
+                Err(_) => (Vec::new(), 0, Some("仓库中不存在该提交 Hash".to_string())),
+            }
+        };
     Ok(CommitSearchPage {
         search_id: next_id("hash"),
         target: CommitSearchTarget::CommitHash,
@@ -1282,7 +1480,10 @@ fn grep_args(
 
 /// 解析 `git grep -z -n -a` 的一条记录：`path\0line\0content`。
 /// 返回值最后一项表示该命中是否落在二进制/非 UTF-8 内容上（内容会被置空）。
-fn parse_grep_record(record: &[u8], revision: Option<&str>) -> Option<(String, usize, String, bool)> {
+fn parse_grep_record(
+    record: &[u8],
+    revision: Option<&str>,
+) -> Option<(String, usize, String, bool)> {
     let mut fields = record.split(|byte| *byte == b'\0');
     let raw_path = fields.next()?.to_vec();
     let raw_line = fields.next()?.to_vec();
@@ -1302,7 +1503,10 @@ fn parse_grep_record(record: &[u8], revision: Option<&str>) -> Option<(String, u
 }
 
 /// 解析 `git grep -z -n -o --column`：`path\0line\0column\0match`。
-fn parse_occurrence_record(record: &[u8], revision: Option<&str>) -> Option<(String, usize, usize, Vec<u8>)> {
+fn parse_occurrence_record(
+    record: &[u8],
+    revision: Option<&str>,
+) -> Option<(String, usize, usize, Vec<u8>)> {
     let mut fields = record.split(|byte| *byte == b'\0');
     let raw_path = fields.next()?.to_vec();
     let raw_line = fields.next()?.to_vec();
@@ -1333,7 +1537,10 @@ fn parse_number(raw: &[u8]) -> Option<usize> {
 }
 
 /// 全文搜索：流式 `git grep`，命中先入有界索引，再按页补上下文片段。
-pub fn search_repository_text(repository_path: &str, query: TextSearchQuery) -> Result<TextSearchPage, String> {
+pub fn search_repository_text(
+    repository_path: &str,
+    query: TextSearchQuery,
+) -> Result<TextSearchPage, String> {
     let root = git::repository_root(repository_path)?;
     let prefix = repository_prefix(&root);
     let pattern = validated_pattern(&query.pattern)?;
@@ -1374,7 +1581,9 @@ pub fn search_repository_text(repository_path: &str, query: TextSearchQuery) -> 
     let mut count_overflow = false;
     let mut index_byte_overflow = false;
     let outcome = stream.scan(&task, MAX_GREP_OUTPUT_BYTES, |record| {
-        let Some((file_path, line_number, content, binary)) = parse_grep_record(record, revision.as_deref()) else {
+        let Some((file_path, line_number, content, binary)) =
+            parse_grep_record(record, revision.as_deref())
+        else {
             return Ok(true);
         };
         if matches.len() >= scan_limit {
@@ -1387,7 +1596,12 @@ pub fn search_repository_text(repository_path: &str, query: TextSearchQuery) -> 
             return Ok(false);
         }
         files.insert(file_path.clone());
-        matches.push(StoredMatch { file_path, line_number, content, binary });
+        matches.push(StoredMatch {
+            file_path,
+            line_number,
+            content,
+            binary,
+        });
         Ok(true)
     })?;
     stream.stop(&outcome, &[0, 1])?;
@@ -1450,7 +1664,14 @@ pub fn load_repository_text_page(
     let root = git::repository_root(repository_path)?;
     let prefix = repository_prefix(&root);
     let page_size = clamp_page(page_size, DEFAULT_TEXT_PAGE_SIZE, MAX_TEXT_PAGE_SIZE);
-    build_text_page(&root, search_id.to_string(), &prefix, offset, page_size, context_lines)
+    build_text_page(
+        &root,
+        search_id.to_string(),
+        &prefix,
+        offset,
+        page_size,
+        context_lines,
+    )
 }
 
 fn build_text_page(
@@ -1530,7 +1751,11 @@ fn attach_context(root: &Path, items: &mut [TextSearchMatch], context: usize) {
     }
 }
 
-fn read_text_lines(root: &Path, relative: &str, revision: Option<&str>) -> Result<Vec<String>, String> {
+fn read_text_lines(
+    root: &Path,
+    relative: &str,
+    revision: Option<&str>,
+) -> Result<Vec<String>, String> {
     let bytes = read_file_bytes(root, relative, revision, MAX_CONTEXT_FILE_BYTES)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "非文本文件，跳过上下文展示")?;
     Ok(normalize_newlines(text)
@@ -1543,13 +1768,18 @@ fn read_text_lines(root: &Path, relative: &str, revision: Option<&str>) -> Resul
 ///
 /// 与 `read_file_bytes` 的区别：编辑器加载需要「截断也要拿到内容 + truncated=true」，
 /// 让 UI 明确提示只看得到前多少字节，并据此拒绝保存（避免用半份内容覆盖全文件）。
-fn read_worktree_prefix(root: &Path, relative: &str, limit: usize) -> Result<(Vec<u8>, bool), String> {
+fn read_worktree_prefix(
+    root: &Path,
+    relative: &str,
+    limit: usize,
+) -> Result<(Vec<u8>, bool), String> {
     let target = resolve_inside_repo(root, relative)?;
     let metadata = std::fs::metadata(&target).map_err(|error| format!("无法读取文件：{error}"))?;
     if !metadata.is_file() {
         return Err(format!("不是普通文件：{relative}"));
     }
-    let mut file = std::fs::File::open(&target).map_err(|error| format!("无法打开文件：{error}"))?;
+    let mut file =
+        std::fs::File::open(&target).map_err(|error| format!("无法打开文件：{error}"))?;
     // 只读 limit+1 字节：多出的 1 个哨兵字节用来判定截断，避免把超大文件整份读进内存。
     let mut buffer = Vec::with_capacity(limit.min(metadata.len() as usize).saturating_add(1));
     std::io::Read::take(&mut file, (limit + 1) as u64)
@@ -1563,12 +1793,21 @@ fn read_worktree_prefix(root: &Path, relative: &str, limit: usize) -> Result<(Ve
 }
 
 /// 读取文件内容：工作区直接读磁盘（校验和在先），指定 rev 走 `git show rev:path`。
-fn read_file_bytes(root: &Path, relative: &str, revision: Option<&str>, max_bytes: usize) -> Result<Vec<u8>, String> {
+fn read_file_bytes(
+    root: &Path,
+    relative: &str,
+    revision: Option<&str>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     if let Some(token) = revision {
         let path = validated_relative_file(relative)?;
         let (bytes, truncated) = git_capture(
             root,
-            &["show".into(), "--end-of-options".into(), format!("{token}:{path}")],
+            &[
+                "show".into(),
+                "--end-of-options".into(),
+                format!("{token}:{path}"),
+            ],
             max_bytes,
         )?;
         if truncated {
@@ -1584,7 +1823,8 @@ fn read_file_bytes(root: &Path, relative: &str, revision: Option<&str>, max_byte
     if metadata.len() as usize > max_bytes {
         return Err(format!("文件超过 {max_bytes} 字节上限：{relative}"));
     }
-    let mut file = std::fs::File::open(&target).map_err(|error| format!("无法打开文件：{error}"))?;
+    let mut file =
+        std::fs::File::open(&target).map_err(|error| format!("无法打开文件：{error}"))?;
     let mut buffer = Vec::with_capacity(metadata.len() as usize);
     file.read_to_end(&mut buffer)
         .map_err(|error| format!("无法读取文件：{error}"))?;
@@ -1595,12 +1835,14 @@ fn read_file_bytes(root: &Path, relative: &str, revision: Option<&str>, max_byte
 // 替换计划：dry-run 预览 -> 确认写盘 -> 备份撤销
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PlanEdit {
-    #[allow(dead_code)] // 预留：替换计划中的人类可读行号
     line_number: usize,
     byte_offset: usize,
     byte_length: usize,
+    /// 该命中的替换结果：固定字符串模式（或正则无捕获组引用）下就是替换文本本身，
+    /// 正则带 `$N` / `\N` 时是按该次匹配展开后的字节。
+    replacement: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -1670,7 +1912,9 @@ fn drop_previews_for(prefix: &str) {
 
 /// 取出预览计划并立即失效：一次预览只允许执行一次，避免重复点击二次生效。
 fn take_plan(preview_id: &str, prefix: &str) -> Result<ReplacePlan, String> {
-    let mut cache = preview_cache().lock().map_err(|_| "预览缓存不可用".to_string())?;
+    let mut cache = preview_cache()
+        .lock()
+        .map_err(|_| "预览缓存不可用".to_string())?;
     let plan = cache
         .get(preview_id)
         .ok_or_else(|| "预览不存在或已过期，请重新预览后再执行替换".to_string())?;
@@ -1686,11 +1930,24 @@ fn take_plan(preview_id: &str, prefix: &str) -> Result<ReplacePlan, String> {
 }
 
 /// dry-run：只扫描并生成计划，绝不写盘。
-pub fn preview_text_replace(repository_path: &str, query: TextReplaceQuery) -> Result<ReplacePreview, String> {
+pub fn preview_text_replace(
+    repository_path: &str,
+    query: TextReplaceQuery,
+) -> Result<ReplacePreview, String> {
     let root = git::repository_root(repository_path)?;
     let prefix = repository_prefix(&root);
     let pattern = validated_pattern(&query.pattern)?;
-    let replacement = validated_replacement(&query.replacement, query.regex)?;
+    let replacement = validated_replacement(&query.replacement)?;
+    // 只有正则模式且替换文本引用了捕获组时才需要 Rust 侧重新匹配；其余情况沿用字面拼接。
+    let expander = if query.regex && contains_group_reference(&replacement) {
+        Some(ReplacementExpander::compile(
+            &pattern,
+            &replacement,
+            query.case_sensitive,
+        )?)
+    } else {
+        None
+    };
     let includes = validated_pathspecs(&query.includes)?;
     let excludes = validated_pathspecs(&query.exclude_paths)?;
     let file_limit = query
@@ -1717,7 +1974,8 @@ pub fn preview_text_replace(repository_path: &str, query: TextReplaceQuery) -> R
     let mut occurrences = 0usize;
     let mut overflow = false;
     let outcome = stream.scan(&task, MAX_GREP_OUTPUT_BYTES, |record| {
-        let Some((file_path, line_number, column, matched)) = parse_occurrence_record(record, None) else {
+        let Some((file_path, line_number, column, matched)) = parse_occurrence_record(record, None)
+        else {
             return Ok(true);
         };
         if occurrences + 1 > MAX_REPLACE_OCCURRENCES {
@@ -1742,7 +2000,9 @@ pub fn preview_text_replace(repository_path: &str, query: TextReplaceQuery) -> R
     let mut skipped: Vec<(String, String)> = Vec::new();
     let mut estimated_bytes = 0usize;
     for file_path in &ordered_files {
-        let Some(raw) = grouped.get(file_path) else { continue };
+        let Some(raw) = grouped.get(file_path) else {
+            continue;
+        };
         let bytes = match read_file_bytes(&root, file_path, None, MAX_REPLACE_FILE_BYTES) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -1751,29 +2011,54 @@ pub fn preview_text_replace(repository_path: &str, query: TextReplaceQuery) -> R
             }
         };
         if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-            skipped.push((file_path.clone(), "二进制或非 UTF-8 文件，已跳过".to_string()));
+            skipped.push((
+                file_path.clone(),
+                "二进制或非 UTF-8 文件，已跳过".to_string(),
+            ));
             continue;
         }
         if estimated_bytes + bytes.len() > MAX_REPLACE_TOTAL_BYTES {
-            skipped.push((file_path.clone(), format!("超过替换总字节上限 {MAX_REPLACE_TOTAL_BYTES}，已跳过")));
+            skipped.push((
+                file_path.clone(),
+                format!("超过替换总字节上限 {MAX_REPLACE_TOTAL_BYTES}，已跳过"),
+            ));
             continue;
         }
         estimated_bytes += bytes.len();
         // 逐条校验 Git 报告的（行号, 字节列, 匹配文本）与磁盘内容一致；任何不一致都跳过该文件。
         let mut edits: Vec<PlanEdit> = Vec::with_capacity(raw.len());
-        let mut mismatch = false;
+        let mut mismatch: Option<String> = None;
         for (line_number, column, matched) in raw {
-            let Some(edit) = locate_edit(&bytes, *line_number, *column, matched) else {
-                mismatch = true;
-                break;
+            let edit = match locate_edit(&bytes, *line_number, *column, matched) {
+                Some(edit) => edit,
+                None => {
+                    mismatch = Some(
+                        "命中位置与工作区内容不一致，已跳过（文件可能正在被修改）".to_string(),
+                    );
+                    break;
+                }
             };
-            edits.push(edit);
+            let expanded = match &expander {
+                Some(expander) => expander.expand(&bytes, &edit),
+                None => Ok(replacement.as_bytes().to_vec()),
+            };
+            let expanded = match expanded {
+                Ok(expanded) => expanded,
+                Err(error) => {
+                    mismatch = Some(error);
+                    break;
+                }
+            };
+            edits.push(PlanEdit {
+                replacement: expanded,
+                ..edit
+            });
         }
-        if mismatch {
-            skipped.push((file_path.clone(), "命中位置与工作区内容不一致，已跳过（文件可能正在被修改）".to_string()));
+        if let Some(reason) = mismatch {
+            skipped.push((file_path.clone(), reason));
             continue;
         }
-        let after = match apply_edits(&bytes, &edits, &replacement) {
+        let after = match apply_edits(&bytes, &edits) {
             Ok(bytes) => bytes,
             Err(error) => {
                 skipped.push((file_path.clone(), error));
@@ -1856,7 +2141,12 @@ pub fn preview_text_replace(repository_path: &str, query: TextReplaceQuery) -> R
 
 /// 用行号定位行首字节，再用 Git 报告的 1 起字节列与匹配文本逐字节校验。
 /// 校验不通过返回 None：说明工作区内容与预览时不同，该文件整体跳过，绝不写盘。
-fn locate_edit(bytes: &[u8], line_number: usize, column: usize, matched: &[u8]) -> Option<PlanEdit> {
+fn locate_edit(
+    bytes: &[u8],
+    line_number: usize,
+    column: usize,
+    matched: &[u8],
+) -> Option<PlanEdit> {
     if line_number == 0 || column == 0 || matched.is_empty() {
         return None;
     }
@@ -1888,12 +2178,12 @@ fn locate_edit(bytes: &[u8], line_number: usize, column: usize, matched: &[u8]) 
         line_number,
         byte_offset: offset,
         byte_length: matched.len(),
+        replacement: Vec::new(),
     })
 }
 
-/// 按字节偏移升序替换；重叠区间直接拒绝，绝不猜测语义。
-fn apply_edits(bytes: &[u8], edits: &[PlanEdit], replacement: &str) -> Result<Vec<u8>, String> {
-    let replacement = replacement.as_bytes();
+/// 按字节偏移升序替换；重叠区间直接拒绝，绝不猜测语义。每条编辑各自带替换结果（捕获组已展开）。
+fn apply_edits(bytes: &[u8], edits: &[PlanEdit]) -> Result<Vec<u8>, String> {
     let mut sorted: Vec<PlanEdit> = edits.to_vec();
     sorted.sort_by_key(|edit| edit.byte_offset);
     for pair in sorted.windows(2) {
@@ -1905,7 +2195,7 @@ fn apply_edits(bytes: &[u8], edits: &[PlanEdit], replacement: &str) -> Result<Ve
     let mut cursor = 0usize;
     for edit in &sorted {
         output.extend_from_slice(&bytes[cursor..edit.byte_offset]);
-        output.extend_from_slice(replacement);
+        output.extend_from_slice(&edit.replacement);
         cursor = edit.byte_offset + edit.byte_length;
     }
     output.extend_from_slice(&bytes[cursor..]);
@@ -1913,9 +2203,15 @@ fn apply_edits(bytes: &[u8], edits: &[PlanEdit], replacement: &str) -> Result<Ve
 }
 
 /// 确认后才写盘：先逐文件校验预览一致性，再整体备份，再原子写入，失败自动回滚。
-pub fn apply_text_replace(repository_path: &str, preview_id: &str, confirm: bool) -> Result<ReplaceReport, String> {
+pub fn apply_text_replace(
+    repository_path: &str,
+    preview_id: &str,
+    confirm: bool,
+) -> Result<ReplaceReport, String> {
     if !confirm {
-        return Err("替换是破坏性操作：请先取回 dry-run 预览，确认后携带 confirm=true 再执行".to_string());
+        return Err(
+            "替换是破坏性操作：请先取回 dry-run 预览，确认后携带 confirm=true 再执行".to_string(),
+        );
     }
     if preview_id.trim().is_empty() {
         return Err("缺少预览标识：拒绝在未经 dry-run 预览的情况下写盘".to_string());
@@ -1938,7 +2234,7 @@ pub fn apply_text_replace(repository_path: &str, preview_id: &str, confirm: bool
                 file.relative_path
             ));
         }
-        let after = apply_edits(&bytes, &file.edits, &plan.replacement)
+        let after = apply_edits(&bytes, &file.edits)
             .map_err(|error| format!("{}：{error}", file.relative_path))?;
         if checksum(&after) != file.after_checksum {
             return Err(format!(
@@ -1959,7 +2255,10 @@ pub fn apply_text_replace(repository_path: &str, preview_id: &str, confirm: bool
     manifest.push_str(&format!("id={replace_id}\n"));
     manifest.push_str(&format!("created-at-ms={}\n", plan.created_at_ms));
     manifest.push_str(&format!("pattern={}\n", escape_field(&plan.pattern)));
-    manifest.push_str(&format!("replacement={}\n", escape_field(&plan.replacement)));
+    manifest.push_str(&format!(
+        "replacement={}\n",
+        escape_field(&plan.replacement)
+    ));
     for (index, (file, before, _)) in prepared.iter().enumerate() {
         if let Err(error) = std::fs::write(originals.join(index.to_string()), before) {
             let _ = std::fs::remove_dir_all(&session_dir);
@@ -1990,7 +2289,9 @@ pub fn apply_text_replace(repository_path: &str, preview_id: &str, confirm: bool
         if let Err(error) = write_file_atomic(&root, &file.relative_path, after) {
             for previous in &written {
                 let (previous_file, before, _) = &prepared[*previous];
-                if let Err(rollback_error) = write_file_atomic(&root, &previous_file.relative_path, before) {
+                if let Err(rollback_error) =
+                    write_file_atomic(&root, &previous_file.relative_path, before)
+                {
                     warnings.push(format!(
                         "回滚 {} 失败，请从备份恢复：{rollback_error}",
                         previous_file.relative_path
@@ -2009,7 +2310,10 @@ pub fn apply_text_replace(repository_path: &str, preview_id: &str, confirm: bool
     Ok(ReplaceReport {
         replace_id,
         executed: true,
-        files_changed: prepared.iter().map(|(file, _, _)| file.relative_path.clone()).collect(),
+        files_changed: prepared
+            .iter()
+            .map(|(file, _, _)| file.relative_path.clone())
+            .collect(),
         occurrences: plan.total_occurrences,
         warnings,
         backup_path: Some(display_backup_path(&session_dir, &root)),
@@ -2056,7 +2360,10 @@ fn write_file_atomic(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), St
     if !parent.is_dir() {
         return Err(format!("文件目录不存在：{relative}"));
     }
-    let temp = parent.join(format!(".branchline-{}.tmp", next_id("tmp").replace('-', "_")));
+    let temp = parent.join(format!(
+        ".branchline-{}.tmp",
+        next_id("tmp").replace('-', "_")
+    ));
     if let Err(error) = std::fs::write(&temp, bytes) {
         return Err(format!("临时文件写入失败：{error}"));
     }
@@ -2165,7 +2472,10 @@ pub fn undo_text_replace(repository_path: &str, replace_id: &str) -> Result<Repl
             .unwrap_or_default();
         if checksum(&current) != entry.after_checksum {
             // 外部修改过：拒绝覆盖用户的新改动。
-            skipped.push(format!("{}：文件在替换后又被修改，已拒绝覆盖", entry.relative_path));
+            skipped.push(format!(
+                "{}：文件在替换后又被修改，已拒绝覆盖",
+                entry.relative_path
+            ));
             continue;
         }
         if let Err(error) = write_file_atomic(&root, &entry.relative_path, &original) {
@@ -2201,10 +2511,7 @@ pub fn undo_text_replace(repository_path: &str, replace_id: &str) -> Result<Repl
         skipped,
         notice: Some(format!(
             "已撤销 {} 个文件、{} 处替换（模式 {} -> {}）",
-            restored_count,
-            occurrences,
-            manifest.pattern,
-            manifest.replacement
+            restored_count, occurrences, manifest.pattern, manifest.replacement
         )),
     })
 }
@@ -2225,7 +2532,9 @@ fn validated_session_id(value: &str) -> Result<String, String> {
 }
 
 /// 列出可撤销的备份会话，供 UI 显示撤销入口。
-pub fn list_text_replace_backups(repository_path: &str) -> Result<Vec<ReplaceBackupSummary>, String> {
+pub fn list_text_replace_backups(
+    repository_path: &str,
+) -> Result<Vec<ReplaceBackupSummary>, String> {
     let root = git::repository_root(repository_path)?;
     let directory = backup_directory(&root)?;
     let entries = match std::fs::read_dir(&directory) {
@@ -2253,7 +2562,9 @@ pub fn list_text_replace_backups(repository_path: &str) -> Result<Vec<ReplaceBac
         };
         let mut byte_size = 0usize;
         for item in &manifest.entries {
-            if let Ok(metadata) = std::fs::metadata(session.join("originals").join(item.index.to_string())) {
+            if let Ok(metadata) =
+                std::fs::metadata(session.join("originals").join(item.index.to_string()))
+            {
                 byte_size += metadata.len() as usize;
             }
         }
@@ -2295,7 +2606,11 @@ pub fn load_repository_text_file(
         resolve_tree_object(&root, token)?;
         git_capture(
             &root,
-            &["show".into(), "--end-of-options".into(), format!("{token}:{relative}")],
+            &[
+                "show".into(),
+                "--end-of-options".into(),
+                format!("{token}:{relative}"),
+            ],
             limit,
         )?
     } else {
@@ -2317,7 +2632,9 @@ pub fn load_repository_text_file(
     let notice = if binary {
         Some("二进制文件不在内置编辑器中展示".to_string())
     } else if truncated {
-        Some(format!("文件超过 {limit} 字节，仅展示前 {limit} 字节；保存会被拒绝"))
+        Some(format!(
+            "文件超过 {limit} 字节，仅展示前 {limit} 字节；保存会被拒绝"
+        ))
     } else if normalized {
         Some("文件含 CRLF/CR 换行，展示内容已规范化为 LF；保存将以 LF 写回".to_string())
     } else {
@@ -2345,7 +2662,9 @@ pub fn save_repository_text_file(
     let root = git::repository_root(repository_path)?;
     let relative = validated_relative_file(file_path)?;
     if content.len() > MAX_EDITOR_BYTES {
-        return Err(format!("内容超过 {MAX_EDITOR_BYTES} 字节，无法通过内置编辑器保存"));
+        return Err(format!(
+            "内容超过 {MAX_EDITOR_BYTES} 字节，无法通过内置编辑器保存"
+        ));
     }
     if base_checksum.trim().is_empty() {
         return Err("缺少内容校验和：拒绝在没有加载基线的情况下保存".to_string());
@@ -2416,7 +2735,12 @@ mod search_tests {
             git::git_output(&path, &["config", key, value]).expect("git config");
         }
         let repository = TestRepository(path);
-        write_and_commit(repository.0.as_path(), "README.md", "基线内容\n", "初始提交 BASELINE");
+        write_and_commit(
+            repository.0.as_path(),
+            "README.md",
+            "基线内容\n",
+            "初始提交 BASELINE",
+        );
         repository
     }
 
@@ -2553,8 +2877,9 @@ mod search_tests {
         assert!(hashes.contains(&added) && hashes.contains(&removed));
         assert!(!hashes.contains(&moved));
 
-        let line_regex = search_commits(&path, target_query("其他行", CommitSearchTarget::DiffRegex))
-            .expect("line regex scan");
+        let line_regex =
+            search_commits(&path, target_query("其他行", CommitSearchTarget::DiffRegex))
+                .expect("line regex scan");
         let regex_hashes = hashes_of(&line_regex);
         assert_eq!(line_regex.total, 3);
         assert!(
@@ -2572,11 +2897,8 @@ mod search_tests {
         let regex_commit = write_and_commit(root, "more.rs", "call(aab)\n", "加入 aab");
 
         // -F：模式按字面处理，只有真正含 "a+b" 的提交命中。
-        let literal = search_commits(
-            &path,
-            target_query("a+b", CommitSearchTarget::DiffPickaxe),
-        )
-        .expect("literal pickaxe");
+        let literal = search_commits(&path, target_query("a+b", CommitSearchTarget::DiffPickaxe))
+            .expect("literal pickaxe");
         assert_eq!(literal.total, 1);
         assert_eq!(literal.items[0].hash, literal_commit);
 
@@ -2609,7 +2931,8 @@ mod search_tests {
         assert!(error.contains('['), "错误信息应保留 Git 的提示：{error}");
 
         // 全文搜索同样区分两种语义。
-        let literal_text = search_repository_text(&path, text_query("(demo)")).expect("literal grep");
+        let literal_text =
+            search_repository_text(&path, text_query("(demo)")).expect("literal grep");
         assert_eq!(literal_text.total, 1);
         assert!(literal_text.items[0].content.contains("(demo)"));
         let invalid_text = search_repository_text(
@@ -2646,7 +2969,8 @@ mod search_tests {
         let mut collected = hashes_of(&first);
         let mut offset = first.items.len();
         while offset < first.total {
-            let page = load_commit_search_page(&path, &first.search_id, offset, 5).expect("next page");
+            let page =
+                load_commit_search_page(&path, &first.search_id, offset, 5).expect("next page");
             collected.extend(hashes_of(&page));
             offset += page.items.len();
         }
@@ -2749,8 +3073,14 @@ mod search_tests {
         assert_eq!(hit.file_path, "src/main.rs");
         assert_eq!(hit.line_number, 3);
         assert!(hit.content.contains("目标"));
-        assert_eq!(hit.context_before, vec!["第一行".to_string(), "第二行".to_string()]);
-        assert_eq!(hit.context_after, vec!["第四行".to_string(), "第五行".to_string()]);
+        assert_eq!(
+            hit.context_before,
+            vec!["第一行".to_string(), "第二行".to_string()]
+        );
+        assert_eq!(
+            hit.context_after,
+            vec!["第四行".to_string(), "第五行".to_string()]
+        );
         assert_eq!(hit.revision, None);
     }
 
@@ -2765,8 +3095,12 @@ mod search_tests {
         fs::write(root.join("ignored.txt"), "隐藏内容 ignored\n").expect("write ignored");
         fs::write(root.join("temp.txt"), "隐藏内容 temp\n").expect("write untracked");
 
-        let worktree = search_repository_text(&path, text_query("隐藏内容")).expect("worktree grep");
-        assert_eq!(worktree.total, 1, "被忽略与未跟踪的文件不应进入 git grep 结果");
+        let worktree =
+            search_repository_text(&path, text_query("隐藏内容")).expect("worktree grep");
+        assert_eq!(
+            worktree.total, 1,
+            "被忽略与未跟踪的文件不应进入 git grep 结果"
+        );
         assert_eq!(worktree.items[0].file_path, "keep.txt");
 
         // 工作区改动只在 worktree 范围命中；指定 rev 读取的是提交快照。
@@ -2796,7 +3130,10 @@ mod search_tests {
         assert_eq!(committed.total, 1);
         assert_eq!(committed.items[0].revision.as_deref(), Some("HEAD"));
         assert!(committed.items[0].content.contains("keep"));
-        assert_eq!(committed.items[0].file_path, "keep.txt", "rev 前缀需要被剥离");
+        assert_eq!(
+            committed.items[0].file_path, "keep.txt",
+            "rev 前缀需要被剥离"
+        );
 
         // include/exclude pathspec 生效。
         write_and_commit(root, "docs/note.md", "隐藏内容 文档\n", "文档命中");
@@ -2820,7 +3157,10 @@ mod search_tests {
             },
         )
         .expect("exclude pathspec");
-        assert!(!without_docs.items.iter().any(|item| item.file_path == "docs/note.md"));
+        assert!(!without_docs
+            .items
+            .iter()
+            .any(|item| item.file_path == "docs/note.md"));
     }
 
     #[test]
@@ -2859,11 +3199,16 @@ mod search_tests {
         let mut seen: Vec<(String, usize)> = Vec::new();
         let mut offset = 0usize;
         while offset < full.total {
-            let page = load_repository_text_page(&path, &full.search_id, offset, 5, 0).expect("page");
+            let page =
+                load_repository_text_page(&path, &full.search_id, offset, 5, 0).expect("page");
             if page.items.is_empty() {
                 break;
             }
-            seen.extend(page.items.iter().map(|item| (item.file_path.clone(), item.line_number)));
+            seen.extend(
+                page.items
+                    .iter()
+                    .map(|item| (item.file_path.clone(), item.line_number)),
+            );
             offset += page.items.len();
         }
         assert_eq!(seen.len(), 12, "全文分页必须覆盖全部命中");
@@ -2937,7 +3282,9 @@ mod search_tests {
         assert_eq!(read_file(root, "dir/i18n.txt"), original);
         assert_eq!(read_file(root, "dir/other.txt"), "gamma 旧值\n");
         // 撤销成功后备份被清理，重复撤销只会得到明确错误。
-        assert!(list_text_replace_backups(&path).expect("after undo").is_empty());
+        assert!(list_text_replace_backups(&path)
+            .expect("after undo")
+            .is_empty());
         assert!(undo_text_replace(&path, &report.replace_id).is_err());
     }
 
@@ -2954,9 +3301,14 @@ mod search_tests {
         let preview = preview_text_replace(&path, replace_query("旧值", "新值")).expect("preview");
         let external = "旧值 one\n用户自己加的一行\n";
         fs::write(root.join("one.txt"), external).expect("external edit");
-        let stale = apply_text_replace(&path, &preview.preview_id, true).expect_err("stale preview");
+        let stale =
+            apply_text_replace(&path, &preview.preview_id, true).expect_err("stale preview");
         assert!(stale.contains("预览后被修改"), "{stale}");
-        assert_eq!(read_file(root, "one.txt"), external, "被拒后必须保留用户的外部改动");
+        assert_eq!(
+            read_file(root, "one.txt"),
+            external,
+            "被拒后必须保留用户的外部改动"
+        );
         assert_eq!(read_file(root, "two.txt"), "旧值 two\n");
 
         // 预览范围被截断：拒绝在不确定范围内写盘。
@@ -2972,14 +3324,14 @@ mod search_tests {
         .expect("capped preview");
         assert!(capped.truncated, "文件数被上限截断时必须标记");
         assert!(capped.files.len() <= 2);
-        let refused = apply_text_replace(&path, &capped.preview_id, true)
-            .expect_err("截断的预览不允许写盘");
+        let refused =
+            apply_text_replace(&path, &capped.preview_id, true).expect_err("截断的预览不允许写盘");
         assert!(refused.contains("截断"), "{refused}");
         assert_eq!(read_file(root, "two.txt"), "旧值 two\n");
     }
 
     #[test]
-    fn regex_replace_splices_at_git_columns_and_rejects_group_refs() {
+    fn regex_replace_splices_at_git_columns_and_expands_groups() {
         let repository = test_repository();
         let root = repository.0.as_path();
         let path = path_of(root);
@@ -3001,18 +3353,112 @@ mod search_tests {
         assert_eq!(report.occurrences, 3);
         assert_eq!(read_file(root, "ids.txt"), "id=N id=N\n中文 id=N\n");
 
-        // 捕获组引用无法由本模块回填：明确拒绝而不是静默写成字面量。
-        let rejected = preview_text_replace(
+        // 捕获组回填：`$1`、`\1`、`$0`（整体匹配）与 `$$`（字面 $）都按 Rust 正则引擎在命中行上展开。
+        write_and_commit(
+            root,
+            "groups.txt",
+            "id=12 id=34\n中文 id=56\n",
+            "捕获组回填",
+        );
+        let grouped = preview_text_replace(
             &path,
             TextReplaceQuery {
                 pattern: "id=([0-9]+)".into(),
-                replacement: "id=$1".into(),
+                replacement: "id=$$$1".into(),
+                includes: vec!["groups.txt".into()],
                 regex: true,
                 ..TextReplaceQuery::default()
             },
         )
-        .expect_err("捕获组引用必须被拒绝");
-        assert!(rejected.contains("捕获组"), "{rejected}");
+        .expect("捕获组回填预览");
+        assert_eq!(grouped.total_occurrences, 3);
+        let report = apply_text_replace(&path, &grouped.preview_id, true).expect("捕获组回填写盘");
+        assert_eq!(report.occurrences, 3);
+        assert_eq!(
+            read_file(root, "groups.txt"),
+            "id=$12 id=$34\n中文 id=$56\n"
+        );
+
+        let whole = preview_text_replace(
+            &path,
+            TextReplaceQuery {
+                pattern: "(中文)".into(),
+                replacement: "[$0]".into(),
+                includes: vec!["groups.txt".into()],
+                regex: true,
+                ..TextReplaceQuery::default()
+            },
+        )
+        .expect("整体匹配回填预览");
+        assert_eq!(whole.total_occurrences, 1);
+        apply_text_replace(&path, &whole.preview_id, true).expect("整体匹配回填写盘");
+        assert_eq!(
+            read_file(root, "groups.txt"),
+            "id=$12 id=$34\n[中文] id=$56\n"
+        );
+
+        // 引用不存在的分组：预览阶段明确报错，而不是静默写成空串。
+        let missing = preview_text_replace(
+            &path,
+            TextReplaceQuery {
+                pattern: "id=([0-9]+)".into(),
+                replacement: "$2".into(),
+                regex: true,
+                ..TextReplaceQuery::default()
+            },
+        )
+        .expect_err("不存在的捕获组必须被拒绝");
+        assert!(missing.contains("不存在的捕获组 $2"), "{missing}");
+
+        // 固定字符串模式下的 `$1` 没有回填语义，原样写入。
+        let literal = preview_text_replace(
+            &path,
+            TextReplaceQuery {
+                pattern: "id=".into(),
+                replacement: "id=$1".into(),
+                includes: vec!["groups.txt".into()],
+                regex: false,
+                ..TextReplaceQuery::default()
+            },
+        )
+        .expect("固定字符串预览");
+        apply_text_replace(&path, &literal.preview_id, true).expect("固定字符串写盘");
+        assert_eq!(
+            read_file(root, "groups.txt"),
+            "id=$1$12 id=$1$34\n[中文] id=$1$56\n"
+        );
+
+        // Git（POSIX 最长匹配）与 Rust 正则（最左优先）在 `ab|a` 上结果不同：该文件必须被跳过而不是写错。
+        write_and_commit(root, "engine.txt", "ab a\n", "引擎差异");
+        let diverged = preview_text_replace(
+            &path,
+            TextReplaceQuery {
+                pattern: "ab|a".into(),
+                replacement: "[$0]".into(),
+                includes: vec!["engine.txt".into()],
+                regex: true,
+                ..TextReplaceQuery::default()
+            },
+        )
+        .expect("引擎差异预览");
+        if diverged.total_occurrences == 2 {
+            apply_text_replace(&path, &diverged.preview_id, true).expect("引擎一致时写盘");
+            assert_eq!(read_file(root, "engine.txt"), "[ab] [a]\n");
+        } else {
+            assert!(
+                diverged.files.iter().any(|file| file
+                    .skipped
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("不一致"))),
+                "{:?}",
+                diverged.files
+            );
+            assert_eq!(
+                read_file(root, "engine.txt"),
+                "ab a\n",
+                "跳过的文件必须保持原样"
+            );
+        }
 
         // 大小写不敏感命中后，替换文本按用户给定内容写入。
         write_and_commit(root, "case.txt", "Beta\nBETA\nbeta\n", "三种大小写");
@@ -3070,12 +3516,22 @@ mod search_tests {
         assert!(!loaded.truncated);
         assert_eq!(loaded.checksum.chars().count(), 16);
 
-        let saved = save_repository_text_file(&path, "edit.txt", "编辑内容\n改过的第二行\n", &loaded.checksum)
-            .expect("save");
+        let saved = save_repository_text_file(
+            &path,
+            "edit.txt",
+            "编辑内容\n改过的第二行\n",
+            &loaded.checksum,
+        )
+        .expect("save");
         assert_eq!(read_file(root, "edit.txt"), "编辑内容\n改过的第二行\n");
         assert_ne!(saved.checksum, loaded.checksum);
         // 保存不自动暂存：改动留在工作区。
-        assert_eq!(git::git_output(root, &["diff", "--cached", "--name-only"]).expect("staged").trim(), "");
+        assert_eq!(
+            git::git_output(root, &["diff", "--cached", "--name-only"])
+                .expect("staged")
+                .trim(),
+            ""
+        );
 
         // 外部修改后用旧校验和保存必须被拒绝。
         fs::write(root.join("edit.txt"), "外部改动\n").expect("external write");
@@ -3085,13 +3541,15 @@ mod search_tests {
         assert_eq!(read_file(root, "edit.txt"), "外部改动\n");
 
         // 指定 rev 读取提交快照，不受工作区脏改动影响。
-        let at_head = load_repository_text_file(&path, "edit.txt", None, Some("HEAD")).expect("load rev");
+        let at_head =
+            load_repository_text_file(&path, "edit.txt", None, Some("HEAD")).expect("load rev");
         assert_eq!(at_head.revision.as_deref(), Some("HEAD"));
         assert_eq!(at_head.content, "编辑内容\n第二行\n");
 
         // 超大文件读取被截断；用截断基线保存会被校验和挡下。
         write_and_commit(root, "big.txt", &"字".repeat(3_000), "较大的文件");
-        let small = load_repository_text_file(&path, "big.txt", Some(1_024), None).expect("load truncated");
+        let small =
+            load_repository_text_file(&path, "big.txt", Some(1_024), None).expect("load truncated");
         assert!(small.truncated);
         assert!(small.notice.is_some());
         assert!(save_repository_text_file(&path, "big.txt", "覆盖\n", &small.checksum).is_err());
@@ -3173,7 +3631,9 @@ mod search_tests {
         // 空模式、含换行模式、超长模式。
         assert!(search_commits(&path, message_query("")).is_err());
         assert!(search_repository_text(&path, text_query("a\nb")).is_err());
-        assert!(search_repository_text(&path, text_query(&"x".repeat(PATTERN_MAX_CHARS + 1))).is_err());
+        assert!(
+            search_repository_text(&path, text_query(&"x".repeat(PATTERN_MAX_CHARS + 1))).is_err()
+        );
 
         // rev 不存在与越界文件路径。
         assert!(search_repository_text(
@@ -3186,8 +3646,14 @@ mod search_tests {
         )
         .is_err());
         for bad in ["../outside.txt", "/etc/hosts", "src/*", "-rf"] {
-            assert!(load_repository_text_file(&path, bad, None, None).is_err(), "{bad}");
-            assert!(save_repository_text_file(&path, bad, "x", "0000000000000000").is_err(), "{bad}");
+            assert!(
+                load_repository_text_file(&path, bad, None, None).is_err(),
+                "{bad}"
+            );
+            assert!(
+                save_repository_text_file(&path, bad, "x", "0000000000000000").is_err(),
+                "{bad}"
+            );
         }
         assert!(undo_text_replace(&path, "../escape").is_err());
         assert!(preview_text_replace(
@@ -3339,7 +3805,13 @@ mod search_tests {
         let prefix = repository_prefix(root);
         task_registry()
             .lock()
-            .map(|registry| registry.active.keys().filter(|key| key.starts_with(&prefix)).count())
+            .map(|registry| {
+                registry
+                    .active
+                    .keys()
+                    .filter(|key| key.starts_with(&prefix))
+                    .count()
+            })
             .unwrap_or(0)
     }
 
@@ -3348,7 +3820,12 @@ mod search_tests {
         let prefix = repository_prefix(root);
         index_cache()
             .lock()
-            .map(|cache| cache.values().filter(|entry| entry.repository_prefix == prefix).count())
+            .map(|cache| {
+                cache
+                    .values()
+                    .filter(|entry| entry.repository_prefix == prefix)
+                    .count()
+            })
             .unwrap_or(0)
     }
 
@@ -3357,7 +3834,12 @@ mod search_tests {
         let prefix = repository_prefix(root);
         preview_cache()
             .lock()
-            .map(|cache| cache.values().filter(|plan| plan.repository_prefix == prefix).count())
+            .map(|cache| {
+                cache
+                    .values()
+                    .filter(|plan| plan.repository_prefix == prefix)
+                    .count()
+            })
             .unwrap_or(0)
     }
 }

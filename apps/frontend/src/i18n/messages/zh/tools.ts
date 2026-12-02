@@ -72,7 +72,6 @@ export const tools = {
   'search.deepIdleHint': '输入关键字后开始搜索。深度搜索直接读仓库历史，不受提交图谱已加载条数的限制。',
   'search.noCommitHits': '没有命中提交。',
   'search.replaceFindRequired': '请输入要查找的内容',
-  'search.regexBackrefUnsupported': '正则替换不支持捕获组引用（如 $1、\\1）：请改用固定字符串，或逐文件在编辑器里修改',
   'search.replaceNoNewlines': '替换文本不支持换行：请改用内置编辑器逐行修改',
   'search.previewFirst': '请先预览命中范围',
   'search.previewTruncatedReplace': '预览范围被上限截断，请缩小路径范围后再替换',

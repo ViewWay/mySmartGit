@@ -68,7 +68,9 @@ impl MediaCache {
         self.total_bytes += weight;
         self.entries.insert(key.clone(), (weight, blob));
         self.order.push_back(key);
-        while self.entries.len() > MEDIA_CACHE_MAX_ENTRIES || self.total_bytes > MEDIA_CACHE_MAX_BYTES {
+        while self.entries.len() > MEDIA_CACHE_MAX_ENTRIES
+            || self.total_bytes > MEDIA_CACHE_MAX_BYTES
+        {
             match self.order.pop_front() {
                 Some(evict) => {
                     if let Some((evicted, _)) = self.entries.remove(&evict) {
@@ -82,7 +84,11 @@ impl MediaCache {
 }
 
 fn blob_weight(blob: &MediaBlob) -> usize {
-    blob.data_base64.as_ref().map(|value| value.len()).unwrap_or(0) + std::mem::size_of::<MediaBlob>()
+    blob.data_base64
+        .as_ref()
+        .map(|value| value.len())
+        .unwrap_or(0)
+        + std::mem::size_of::<MediaBlob>()
 }
 
 /// 标记某个请求已被取消。请求 id 由前端生成，一次性的。
@@ -103,7 +109,10 @@ fn is_cancelled(request_id: Option<&str>) -> bool {
     let Some(id) = request_id.map(str::trim).filter(|value| !value.is_empty()) else {
         return false;
     };
-    cancelled_requests().lock().expect("cancellation lock").contains(id)
+    cancelled_requests()
+        .lock()
+        .expect("cancellation lock")
+        .contains(id)
 }
 
 /// 请求结束后回收标记，防止集合里堆积历史 id。
@@ -111,7 +120,10 @@ fn release_request(request_id: Option<&str>) {
     let Some(id) = request_id.map(str::trim).filter(|value| !value.is_empty()) else {
         return;
     };
-    cancelled_requests().lock().expect("cancellation lock").remove(id);
+    cancelled_requests()
+        .lock()
+        .expect("cancellation lock")
+        .remove(id);
 }
 
 fn check_cancelled(request_id: Option<&str>) -> Result<(), String> {
@@ -137,11 +149,18 @@ pub fn validated_reference(reference: &str) -> Result<String, String> {
     if trimmed.is_empty() || trimmed.len() > 512 || trimmed.starts_with('-') {
         return Err("无效的引用".to_string());
     }
-    if trimmed.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
         return Err("引用不能包含空白或控制字符".to_string());
     }
     if !trimmed.chars().all(|ch| {
-        ch.is_alphanumeric() || matches!(ch, '@' | '{' | '}' | '/' | '-' | '_' | '.' | ':' | '^' | '~')
+        ch.is_alphanumeric()
+            || matches!(
+                ch,
+                '@' | '{' | '}' | '/' | '-' | '_' | '.' | ':' | '^' | '~'
+            )
     }) {
         return Err("引用包含不支持的字符".to_string());
     }
@@ -208,8 +227,13 @@ fn read_blob_head(root: &Path, oid: &str, budget: u64) -> Result<(Vec<u8>, bool)
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let mut child = command.spawn().map_err(|error| format!("无法启动 Git：{error}"))?;
-    let stdout = child.stdout.take().ok_or_else(|| "无法读取 Git 输出".to_string())?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动 Git：{error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取 Git 输出".to_string())?;
     // 多读 1 字节用来区分「刚好等于预算」和「后面还有内容」。
     let mut reader: Take<Stdout> = stdout.take(budget.saturating_add(1));
     let mut buffer = Vec::new();
@@ -229,11 +253,20 @@ fn read_blob_head(root: &Path, oid: &str, budget: u64) -> Result<(Vec<u8>, bool)
 type Stdout = std::process::ChildStdout;
 
 /// 解析 `<ref>:<path>` 得到 blob oid；路径在该 ref 下不存在时返回 None（新增/删除文件的另一侧）。
-pub fn resolve_blob_oid(root: &Path, reference: &str, path: &str) -> Result<Option<String>, String> {
+pub fn resolve_blob_oid(
+    root: &Path,
+    reference: &str,
+    path: &str,
+) -> Result<Option<String>, String> {
     let spec = format!("{reference}:{path}");
     let output = git::git_output_owned(
         root,
-        &["rev-parse".into(), "--verify".into(), "--end-of-options".into(), spec],
+        &[
+            "rev-parse".into(),
+            "--verify".into(),
+            "--end-of-options".into(),
+            spec,
+        ],
     );
     let oid = match output {
         Ok(value) => value.trim().to_string(),
@@ -271,7 +304,11 @@ pub struct BatchBlob {
 /// 串联起来正是文件预览「正在读取内容」卡顿的主要来源。
 /// spec 经 stdin 传入（天然免疫参数注入），单次请求后即关闭，不常驻进程。
 /// 返回 `None` 表示 spec 不存在或指向非 blob 对象（目录、gitlink），按「无此文件」处理。
-pub fn batch_read_blob(repository_path: &Path, spec: &str, budget: u64) -> Result<Option<BatchBlob>, String> {
+pub fn batch_read_blob(
+    repository_path: &Path,
+    spec: &str,
+    budget: u64,
+) -> Result<Option<BatchBlob>, String> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -285,7 +322,9 @@ pub fn batch_read_blob(repository_path: &Path, spec: &str, budget: u64) -> Resul
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let mut child = command.spawn().map_err(|error| format!("无法启动 Git：{error}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动 Git：{error}"))?;
     let outcome = batch_round_trip(&mut child, spec, budget);
     // 无论成败都收掉子进程：截断读取时 git 还挂着，管道关闭后它自行退出，这里兜底。
     let _ = child.kill();
@@ -293,16 +332,30 @@ pub fn batch_read_blob(repository_path: &Path, spec: &str, budget: u64) -> Resul
     outcome
 }
 
-fn batch_round_trip(child: &mut std::process::Child, spec: &str, budget: u64) -> Result<Option<BatchBlob>, String> {
-    let mut stdin = child.stdin.take().ok_or_else(|| "无法写入 Git 请求".to_string())?;
-    let write_result = stdin.write_all(format!("{spec}\n").as_bytes()).and_then(|()| stdin.flush());
+fn batch_round_trip(
+    child: &mut std::process::Child,
+    spec: &str,
+    budget: u64,
+) -> Result<Option<BatchBlob>, String> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法写入 Git 请求".to_string())?;
+    let write_result = stdin
+        .write_all(format!("{spec}\n").as_bytes())
+        .and_then(|()| stdin.flush());
     // EOF 即「请求结束」：git 输出完当前对象后自行退出，不必常驻。
     drop(stdin);
     write_result.map_err(|error| format!("无法写入 Git 请求：{error}"))?;
-    let stdout = child.stdout.take().ok_or_else(|| "无法读取 Git 输出".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取 Git 输出".to_string())?;
     let mut reader = std::io::BufReader::new(stdout);
     let mut header = String::new();
-    let header_read = reader.read_line(&mut header).map_err(|error| format!("读取 Git 输出失败：{error}"))?;
+    let header_read = reader
+        .read_line(&mut header)
+        .map_err(|error| format!("读取 Git 输出失败：{error}"))?;
     if header_read == 0 {
         // 连对象头都没吐就退出：多半不是仓库或 git 自身报错，收掉进程再读 stderr 给出原因。
         let _ = child.kill();
@@ -312,7 +365,11 @@ fn batch_round_trip(child: &mut std::process::Child, spec: &str, budget: u64) ->
             let _ = stderr.read_to_string(&mut message);
         }
         let message = message.trim();
-        return Err(if message.is_empty() { "Git 未返回对象信息".to_string() } else { message.to_string() });
+        return Err(if message.is_empty() {
+            "Git 未返回对象信息".to_string()
+        } else {
+            message.to_string()
+        });
     }
     // 成功时头为 `<oid> <type> <size>`；spec 不存在时为 `<spec> missing`。
     let header = header.trim_end();
@@ -322,7 +379,9 @@ fn batch_round_trip(child: &mut std::process::Child, spec: &str, budget: u64) ->
         (Some(oid), Some(kind), Some(size_text)) => (oid, kind, size_text),
         _ => return Err(format!("Git 返回了无法解析的对象信息：{header}")),
     };
-    let size_bytes: u64 = size_text.parse().map_err(|_| format!("无法解析对象大小：{header}"))?;
+    let size_bytes: u64 = size_text
+        .parse()
+        .map_err(|_| format!("无法解析对象大小：{header}"))?;
     if kind != "blob" {
         // 目录（tree）/子模组指针（commit）：与 resolve_blob_oid 的非 blob 分支对齐。
         return Ok(None);
@@ -333,19 +392,28 @@ fn batch_round_trip(child: &mut std::process::Child, spec: &str, budget: u64) ->
     // 多读 1 字节用来区分「刚好等于预算」和「后面还有内容」，与 read_blob_head 一致。
     let want = size_bytes.min(budget.saturating_add(1)) as usize;
     let mut buffer = vec![0u8; want];
-    reader.read_exact(&mut buffer).map_err(|error| format!("读取 blob 失败：{error}"))?;
+    reader
+        .read_exact(&mut buffer)
+        .map_err(|error| format!("读取 blob 失败：{error}"))?;
     let truncated = size_bytes > budget;
     if truncated {
         buffer.truncate(budget as usize);
     }
-    Ok(Some(BatchBlob { oid: oid.to_string(), size_bytes, bytes: buffer, truncated }))
+    Ok(Some(BatchBlob {
+        oid: oid.to_string(),
+        size_bytes,
+        bytes: buffer,
+        truncated,
+    }))
 }
 
 /// 先按扩展名，再用文件头 magic bytes 纠正（重命名成 .png 的 JPEG 也能识别）。
 fn infer_mime(path: &str, head: &[u8]) -> (&'static str, &'static str) {
     let by_extension = extension_mime(extension_of(path));
     let sniffed = sniff_mime(head);
-    let mime = sniffed.or(by_extension).unwrap_or("application/octet-stream");
+    let mime = sniffed
+        .or(by_extension)
+        .unwrap_or("application/octet-stream");
     let preview_kind = if mime == "image/svg+xml" {
         "svg"
     } else if mime.starts_with("image/") {
@@ -559,8 +627,14 @@ fn webp_dimensions(head: &[u8]) -> Option<(u32, u32)> {
                 if payload + 12 > head.len() {
                     return None;
                 }
-                let width = (head[payload + 4] as u32 | (head[payload + 5] as u32) << 8 | (head[payload + 6] as u32) << 16) + 1;
-                let height = (head[payload + 7] as u32 | (head[payload + 8] as u32) << 8 | (head[payload + 9] as u32) << 16) + 1;
+                let width = (head[payload + 4] as u32
+                    | (head[payload + 5] as u32) << 8
+                    | (head[payload + 6] as u32) << 16)
+                    + 1;
+                let height = (head[payload + 7] as u32
+                    | (head[payload + 8] as u32) << 8
+                    | (head[payload + 9] as u32) << 16)
+                    + 1;
                 return Some((width, height));
             }
             b"VP8 " => {
@@ -591,14 +665,22 @@ fn webp_dimensions(head: &[u8]) -> Option<(u32, u32)> {
 fn svg_dimensions(head: &[u8]) -> Option<(u32, u32)> {
     let text = String::from_utf8_lossy(head);
     let tag_start = text.find("<svg")?;
-    let tag_end = text[tag_start..].find('>').map(|offset| tag_start + offset).unwrap_or(text.len());
+    let tag_end = text[tag_start..]
+        .find('>')
+        .map(|offset| tag_start + offset)
+        .unwrap_or(text.len());
     let tag = &text[tag_start..tag_end];
-    if let (Some(width), Some(height)) = (svg_length_attr(tag, "width"), svg_length_attr(tag, "height")) {
+    if let (Some(width), Some(height)) = (
+        svg_length_attr(tag, "width"),
+        svg_length_attr(tag, "height"),
+    ) {
         if width > 0 && height > 0 {
             return Some((width, height));
         }
     }
-    svg_view_box(tag).map(|(_, _, width, height)| (width, height)).filter(|(width, height)| *width > 0 && *height > 0)
+    svg_view_box(tag)
+        .map(|(_, _, width, height)| (width, height))
+        .filter(|(width, height)| *width > 0 && *height > 0)
 }
 
 fn svg_length_attr(tag: &str, name: &str) -> Option<u32> {
@@ -606,7 +688,10 @@ fn svg_length_attr(tag: &str, name: &str) -> Option<u32> {
     let at = tag.find(&needle)? + needle.len();
     let value_start = tag[at..].find(['"', '\'']).map(|offset| at + offset + 1)?;
     let raw = &tag[value_start..];
-    let digits: String = raw.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let digits: String = raw
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     let value: f64 = digits.parse().ok()?;
     (value > 0.0).then_some(value.round() as u32)
 }
@@ -624,7 +709,12 @@ fn svg_view_box(tag: &str) -> Option<(u32, u32, u32, u32)> {
     if numbers.len() != 4 {
         return None;
     }
-    Some((numbers[0] as u32, numbers[1] as u32, numbers[2].round() as u32, numbers[3].round() as u32))
+    Some((
+        numbers[0] as u32,
+        numbers[1] as u32,
+        numbers[2].round() as u32,
+        numbers[3].round() as u32,
+    ))
 }
 
 const B64_PAD: char = '=';
@@ -639,8 +729,16 @@ pub fn base64_encode(input: &[u8]) -> String {
         let merged = (b0 << 16) | (b1 << 8) | b2;
         out.push(B64_ALPHABET[((merged >> 18) & 63) as usize] as char);
         out.push(B64_ALPHABET[((merged >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { B64_ALPHABET[((merged >> 6) & 63) as usize] as char } else { B64_PAD });
-        out.push(if chunk.len() > 2 { B64_ALPHABET[(merged & 63) as usize] as char } else { B64_PAD });
+        out.push(if chunk.len() > 1 {
+            B64_ALPHABET[((merged >> 6) & 63) as usize] as char
+        } else {
+            B64_PAD
+        });
+        out.push(if chunk.len() > 2 {
+            B64_ALPHABET[(merged & 63) as usize] as char
+        } else {
+            B64_PAD
+        });
     }
     out
 }
@@ -672,7 +770,12 @@ fn describe_blob_opt(
     };
     let repo_key = repository_cache_key(root);
     let cache_key = (repo_key.clone(), oid.clone());
-    if let Some(hit) = media_cache().lock().expect("media cache lock").get(&cache_key).cloned() {
+    if let Some(hit) = media_cache()
+        .lock()
+        .expect("media cache lock")
+        .get(&cache_key)
+        .cloned()
+    {
         // 只缓存已经定型的描述（含降级结果），命中时不再启动 git。
         if hit.path == path && hit.reference == reference {
             let mut cached = hit;
@@ -699,7 +802,11 @@ fn describe_blob_opt(
     let (width, height) = dimensions(mime, &head).unwrap_or((0, 0));
     let too_large = over_limit || size_bytes > MAX_PREVIEW_BYTES;
     let previewable = matches!(preview_kind, "image" | "svg") && !too_large;
-    let data_base64 = if previewable { Some(base64_encode(&head)) } else { None };
+    let data_base64 = if previewable {
+        Some(base64_encode(&head))
+    } else {
+        None
+    };
     let blob = MediaBlob {
         path: path.to_string(),
         reference: reference.to_string(),
@@ -731,7 +838,10 @@ fn describe_blob(
 }
 
 pub fn repository_cache_key(root: &Path) -> String {
-    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()).to_string_lossy().to_string()
+    std::fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .to_string_lossy()
+        .to_string()
 }
 
 /// 差异配对：新增文件时 `from_reference` 传空串，删除文件时 `to_reference` 传空串。
@@ -767,7 +877,12 @@ pub fn load_image_file_diff(
     })
 }
 
-fn side_blob(root: &Path, reference: &str, path: &str, request_id: Option<&str>) -> Result<Option<MediaBlob>, String> {
+fn side_blob(
+    root: &Path,
+    reference: &str,
+    path: &str,
+    request_id: Option<&str>,
+) -> Result<Option<MediaBlob>, String> {
     let reference = reference.trim();
     if reference.is_empty() {
         return Ok(None);
@@ -808,7 +923,11 @@ fn stream_blob_to_file(root: &Path, oid: &str, dest: &Path) -> Result<(), String
 
 /// 把某个 ref 下的文件导出到临时目录，返回导出路径（不启动外部程序，便于单测）。
 /// oid 作为文件名：内容寻址，天然去重且永不需要失效。
-pub fn export_revision_file(repository_path: &str, reference: &str, file_path: &str) -> Result<PathBuf, String> {
+pub fn export_revision_file(
+    repository_path: &str,
+    reference: &str,
+    file_path: &str,
+) -> Result<PathBuf, String> {
     let root = git::repository_root(repository_path)?;
     let reference = validated_reference(reference)?;
     let path = validated_path(file_path)?;
@@ -823,7 +942,11 @@ pub fn export_revision_file(repository_path: &str, reference: &str, file_path: &
     std::fs::create_dir_all(&export_dir).map_err(|error| format!("无法创建临时目录：{error}"))?;
     // 后缀先收敛到安全字符集再拼文件名：仓库里的文件名是不可信的，不能原样落盘。
     let extension = safe_extension(&path);
-    let file_name = if extension.is_empty() { oid.clone() } else { format!("{oid}.{extension}") };
+    let file_name = if extension.is_empty() {
+        oid.clone()
+    } else {
+        format!("{oid}.{extension}")
+    };
     let export_path: PathBuf = export_dir.join(file_name);
     if !export_path.exists() {
         // 先写到本次调用独有的临时名，再 rename 原子发布：
@@ -844,7 +967,11 @@ pub fn export_revision_file(repository_path: &str, reference: &str, file_path: &
 
 /// 导出并交给系统默认程序打开，用于前端「无法预览时用外部程序打开」入口。
 #[allow(dead_code)] // commands.rs 注册后消除
-pub fn open_revision_file_externally(repository_path: &str, reference: &str, file_path: &str) -> Result<String, String> {
+pub fn open_revision_file_externally(
+    repository_path: &str,
+    reference: &str,
+    file_path: &str,
+) -> Result<String, String> {
     let export_path = export_revision_file(repository_path, reference, file_path)?;
     open_with_default_app(&export_path)?;
     Ok(export_path.to_string_lossy().to_string())
@@ -860,7 +987,10 @@ fn open_with_default_app(path: &Path) -> Result<(), String> {
         ("xdg-open", vec![path.to_string_lossy().to_string()])
     };
     let mut command = Command::new(program);
-    command.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let status = command.spawn().map(|mut child| {
         // 启动器会立刻返回或托管给桌面会话，这里不等它，避免被外部应用阻塞。
         let _ = child.wait();
@@ -888,21 +1018,34 @@ mod tests {
     }
 
     fn repository() -> TestRepository {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("branchline-media-{}-{nanos}-{seq}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "branchline-media-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("create dir");
         let path = dir.to_string_lossy().to_string();
         git::git_output(Path::new(&path), &["init", "-b", "main"]).expect("init");
         git::git_output(Path::new(&path), &["config", "user.name", "Media Test"]).expect("name");
-        git::git_output(Path::new(&path), &["config", "user.email", "media@example.com"]).expect("email");
+        git::git_output(
+            Path::new(&path),
+            &["config", "user.email", "media@example.com"],
+        )
+        .expect("email");
         TestRepository(dir)
     }
 
     fn commit_all(root: &Path, message: &str) -> String {
         git::git_output(root, &["add", "-A"]).expect("add");
         git::git_output(root, &["commit", "-m", message]).expect("commit");
-        git::git_output(root, &["rev-parse", "HEAD"]).expect("head").trim().to_string()
+        git::git_output(root, &["rev-parse", "HEAD"])
+            .expect("head")
+            .trim()
+            .to_string()
     }
 
     /// 手工构造的最小合法 PNG：2x1、8bit RGBA，含真实 IHDR/IDAT/IEND 与 CRC。
@@ -965,7 +1108,10 @@ mod tests {
 
     #[test]
     fn magic_bytes_override_a_lying_extension() {
-        let (mime, kind) = infer_mime("docs/renamed-as-png.jpg", b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR");
+        let (mime, kind) = infer_mime(
+            "docs/renamed-as-png.jpg",
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR",
+        );
         assert_eq!(mime, "image/png");
         assert_eq!(kind, "image");
         let (svg_mime, svg_kind) = infer_mime("icons/logo.svg", minimal_svg().as_bytes());
@@ -991,9 +1137,13 @@ mod tests {
         fs::write(repository.0.join("mark.svg"), minimal_svg()).expect("write svg");
         commit_all(&repository.0, "加入图片");
 
-        let png = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "logo.png", None).expect("png");
+        let png = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "logo.png", None)
+            .expect("png");
         assert_eq!(png.oid.len(), 40, "oid 必须是完整 40 位 hash");
-        assert!(png.oid.bytes().all(|byte| byte.is_ascii_hexdigit()), "oid 必须是十六进制");
+        assert!(
+            png.oid.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "oid 必须是十六进制"
+        );
         assert_eq!(png.mime, "image/png");
         assert_eq!((png.width, png.height), (Some(4), Some(2)));
         assert_eq!(png.size_bytes, minimal_png(4, 2).len() as u64);
@@ -1001,9 +1151,12 @@ mod tests {
         let decoded = base64_decode_fixture(png.data_base64.as_deref().expect("payload"));
         assert_eq!(decoded, minimal_png(4, 2));
 
-        let jpeg = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "logo.jpg", None).expect("jpeg");
+        let jpeg =
+            describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "logo.jpg", None)
+                .expect("jpeg");
         assert_eq!((jpeg.width, jpeg.height), (Some(3), Some(2)));
-        let svg = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "mark.svg", None).expect("svg");
+        let svg = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "mark.svg", None)
+            .expect("svg");
         assert_eq!(svg.preview_kind, "svg");
         assert_eq!((svg.width, svg.height), (Some(64), Some(32)));
     }
@@ -1017,7 +1170,9 @@ mod tests {
         fs::write(repository.0.join("huge.png"), &big).expect("write big png");
         commit_all(&repository.0, "加入超大图片");
 
-        let blob = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "huge.png", None).expect("metadata");
+        let blob =
+            describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "huge.png", None)
+                .expect("metadata");
         assert!(blob.too_large, "超阈值必须走降级");
         assert!(!blob.previewable);
         assert!(blob.data_base64.is_none(), "超阈值不得回传字节");
@@ -1039,21 +1194,49 @@ mod tests {
         fs::write(repository.0.join("new.svg"), minimal_svg()).expect("write new");
         let second = commit_all(&repository.0, "改动");
 
-        let changed = load_image_file_diff(&repository.0.to_string_lossy(), &first, &second, "keep.png", None).expect("pair");
+        let changed = load_image_file_diff(
+            &repository.0.to_string_lossy(),
+            &first,
+            &second,
+            "keep.png",
+            None,
+        )
+        .expect("pair");
         let before = changed.before.clone().expect("before side");
         let after = changed.after.clone().expect("after side");
         assert_eq!((before.width, after.width), (Some(1), Some(9)));
         assert!(!changed.identical);
 
-        let added = load_image_file_diff(&repository.0.to_string_lossy(), &first, &second, "new.svg", None).expect("added pair");
+        let added = load_image_file_diff(
+            &repository.0.to_string_lossy(),
+            &first,
+            &second,
+            "new.svg",
+            None,
+        )
+        .expect("added pair");
         assert!(added.before.is_none(), "新增文件不该有变更前");
         assert!(added.after.is_some());
 
-        let removed = load_image_file_diff(&repository.0.to_string_lossy(), &first, &second, "gone.png", None).expect("removed pair");
+        let removed = load_image_file_diff(
+            &repository.0.to_string_lossy(),
+            &first,
+            &second,
+            "gone.png",
+            None,
+        )
+        .expect("removed pair");
         assert!(removed.before.is_some());
         assert!(removed.after.is_none(), "删除文件不该有变更后");
 
-        let untouched = load_image_file_diff(&repository.0.to_string_lossy(), &second, &second, "new.svg", None).expect("identical");
+        let untouched = load_image_file_diff(
+            &repository.0.to_string_lossy(),
+            &second,
+            &second,
+            "new.svg",
+            None,
+        )
+        .expect("identical");
         assert!(untouched.identical, "两侧同 oid 应标记无像素差异");
     }
 
@@ -1064,11 +1247,22 @@ mod tests {
         commit_all(&repository.0, "a");
         let request_id = "cancel-me-1";
         cancel_media_request(request_id);
-        let outcome = describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "a.png", Some(request_id));
+        let outcome = describe_revision_blob(
+            &repository.0.to_string_lossy(),
+            "HEAD",
+            "a.png",
+            Some(request_id),
+        );
         assert!(outcome.is_err());
         assert!(outcome.unwrap_err().contains("取消"));
         // 标记已被消费，同一 id 再次请求不应继续被取消。
-        assert!(describe_revision_blob(&repository.0.to_string_lossy(), "HEAD", "a.png", Some(request_id)).is_ok());
+        assert!(describe_revision_blob(
+            &repository.0.to_string_lossy(),
+            "HEAD",
+            "a.png",
+            Some(request_id)
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1091,8 +1285,14 @@ mod tests {
                 cached: false,
             };
             cache.insert((repo_fixture_key(), blob.oid.clone()), blob);
-            assert!(cache.entries.len() <= MEDIA_CACHE_MAX_ENTRIES, "条目数上限必须生效");
-            assert!(cache.total_bytes <= MEDIA_CACHE_MAX_BYTES, "字节上限必须生效");
+            assert!(
+                cache.entries.len() <= MEDIA_CACHE_MAX_ENTRIES,
+                "条目数上限必须生效"
+            );
+            assert!(
+                cache.total_bytes <= MEDIA_CACHE_MAX_BYTES,
+                "字节上限必须生效"
+            );
         }
         // 单条超预算的记录不进缓存，缓存不会被一条巨型记录吃满。
         let giant = MediaBlob {
@@ -1141,7 +1341,11 @@ mod tests {
     fn reads_paths_with_spaces_and_non_ascii_names() {
         let repository = repository();
         fs::create_dir_all(repository.0.join("图片 资产")).expect("mkdir");
-        fs::write(repository.0.join("图片 资产/我的 logo.png"), minimal_png(5, 6)).expect("write");
+        fs::write(
+            repository.0.join("图片 资产/我的 logo.png"),
+            minimal_png(5, 6),
+        )
+        .expect("write");
         commit_all(&repository.0, "中文路径");
         let blob = describe_revision_blob(
             &repository.0.to_string_lossy(),
@@ -1162,9 +1366,16 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
         let blob = describe_revision_blob(&path, "HEAD", "pixel.png", None).expect("blob");
         let export = export_revision_file(&path, "HEAD", "pixel.png").expect("export");
-        assert_eq!(export.parent().map(|value| value.to_string_lossy().ends_with("branchline-media")), Some(true));
         assert_eq!(
-            export.file_name().map(|value| value.to_string_lossy().to_string()),
+            export
+                .parent()
+                .map(|value| value.to_string_lossy().ends_with("branchline-media")),
+            Some(true)
+        );
+        assert_eq!(
+            export
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string()),
             Some(format!("{}.png", blob.oid)),
             "文件名必须是 oid，内容寻址免失效"
         );
@@ -1172,19 +1383,24 @@ mod tests {
         // 同一 oid 再导出应复用文件而不是重写：删掉后重新落盘，比较两次 mtime。
         let _ = fs::remove_file(&export);
         let fresh = export_revision_file(&path, "HEAD", "pixel.png").expect("fresh export");
-        let before = fs::metadata(&fresh).expect("metadata")
+        let before = fs::metadata(&fresh)
+            .expect("metadata")
             .modified()
             .expect("mtime");
         let again = export_revision_file(&path, "HEAD", "pixel.png").expect("export again");
         assert_eq!(again, fresh, "同 oid 必须命中同一个导出文件");
-        let after = fs::metadata(&again).expect("metadata")
+        let after = fs::metadata(&again)
+            .expect("metadata")
             .modified()
             .expect("mtime");
         assert_eq!(after, before, "已存在即复用，不重复写盘");
         // 不存在的文件报错，不 panic。
         assert!(export_revision_file(&path, "HEAD", "missing.png").is_err());
         // 超过预览上限但仍在导出上限内的文件可导出；上限关系在此锁住。
-        assert!(MAX_EXPORT_BYTES > MAX_PREVIEW_BYTES, "导出上限应宽于预览上限");
+        assert!(
+            MAX_EXPORT_BYTES > MAX_PREVIEW_BYTES,
+            "导出上限应宽于预览上限"
+        );
     }
 
     // --- 收尾补齐：校验层语义、缓存命中、非 blob 对象、跨模块取消闸 ---
@@ -1206,7 +1422,13 @@ mod tests {
             assert!(validated_path(hostile).is_err(), "必须拒绝：{hostile}");
         }
         // 名字里带连续点、空格、中文的合法文件不能被误伤（早期 contains("..") 一刀切会拒掉 a..b.png）。
-        for legal in ["a..b.png", "图片 资产/我的 logo.png", "dots...txt", "./x.png", "sub/dir/ok.PNG"] {
+        for legal in [
+            "a..b.png",
+            "图片 资产/我的 logo.png",
+            "dots...txt",
+            "./x.png",
+            "sub/dir/ok.PNG",
+        ] {
             assert!(validated_path(legal).is_ok(), "不该拒绝：{legal}");
         }
     }
@@ -1216,8 +1438,14 @@ mod tests {
         assert_eq!(validated_directory_path("").unwrap(), "");
         assert_eq!(validated_directory_path("/").unwrap(), "");
         assert_eq!(validated_directory_path("src/").unwrap(), "src");
-        assert_eq!(validated_directory_path("图片 资产/图标").unwrap(), "图片 资产/图标");
-        assert_eq!(validated_directory_path("apps\\desktop").unwrap(), "apps/desktop");
+        assert_eq!(
+            validated_directory_path("图片 资产/图标").unwrap(),
+            "图片 资产/图标"
+        );
+        assert_eq!(
+            validated_directory_path("apps\\desktop").unwrap(),
+            "apps/desktop"
+        );
         // 目录名里带连续点不是路径穿越。
         assert!(validated_directory_path("a..b").is_ok());
         assert!(validated_directory_path("../outside").is_err());
@@ -1243,7 +1471,9 @@ mod tests {
         let blob = describe_revision_blob(&path, "HEAD", "odd.pn g", None).expect("blob");
         let export = export_revision_file(&path, "HEAD", "odd.pn g").expect("export");
         assert_eq!(
-            export.file_name().map(|value| value.to_string_lossy().to_string()),
+            export
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string()),
             Some(blob.oid.clone()),
             "非纯字母数字的后缀不得进入落盘文件名"
         );
@@ -1261,9 +1491,15 @@ mod tests {
         let second = describe_revision_blob(&path, "HEAD", "cache.png", None).expect("second");
         assert!(second.cached, "同 (仓库, oid, ref, path) 必须命中缓存");
         assert_eq!(first.oid, second.oid);
-        assert_eq!(first.data_base64, second.data_base64, "命中结果与首次读取逐字节一致");
+        assert_eq!(
+            first.data_base64, second.data_base64,
+            "命中结果与首次读取逐字节一致"
+        );
         // 换一种引用写法时不冒充命中：缓存项带 ref/path，宁可回源也不给错标签。
-        let head = git::git_output(&repository.0, &["rev-parse", "HEAD"]).expect("head").trim().to_string();
+        let head = git::git_output(&repository.0, &["rev-parse", "HEAD"])
+            .expect("head")
+            .trim()
+            .to_string();
         let by_hash = describe_revision_blob(&path, &head, "cache.png", None).expect("by hash");
         assert!(!by_hash.cached);
         assert_eq!(by_hash.oid, first.oid);
@@ -1278,7 +1514,9 @@ mod tests {
         commit_all(&repository.0, "目录素材");
         let path = repository.0.to_string_lossy().to_string();
         // 目录：rev-parse 解析得动，但 cat-file -t 是 tree，不是 blob。
-        assert!(resolve_blob_oid(&repository.0, "HEAD", "图片 资产").expect("tree probe").is_none());
+        assert!(resolve_blob_oid(&repository.0, "HEAD", "图片 资产")
+            .expect("tree probe")
+            .is_none());
         assert!(describe_revision_blob(&path, "HEAD", "图片 资产", None).is_err());
         // 差异配对里它既不是崩溃也不是「某侧缺失」：两侧都取不到 → 明确文案。
         let pair = load_image_file_diff(&path, "HEAD", "HEAD", "图片 资产", None).expect("pair");
@@ -1315,7 +1553,10 @@ mod tests {
         let request_id = "shared-gate-1";
         cancel_media_request(request_id);
         assert!(ensure_not_cancelled(Some(request_id)).is_err());
-        assert!(ensure_not_cancelled(Some(request_id)).is_ok(), "取消标记只能消费一次");
+        assert!(
+            ensure_not_cancelled(Some(request_id)).is_ok(),
+            "取消标记只能消费一次"
+        );
         assert!(ensure_not_cancelled(None).is_ok());
         assert!(ensure_not_cancelled(Some("   ")).is_ok());
     }
@@ -1334,10 +1575,22 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
 
         // HEAD~1 / HEAD^{} 这类相对写法是最常见的差异入口，绝不能在校验层就被判「无效引用」。
-        for friendly in ["HEAD~1", "HEAD^{}", "HEAD^", "refs/heads/main", "中文分支", "中文标签", "v1.0~2"] {
-            assert!(validated_reference(friendly).is_ok(), "不该拒绝：{friendly}");
+        for friendly in [
+            "HEAD~1",
+            "HEAD^{}",
+            "HEAD^",
+            "refs/heads/main",
+            "中文分支",
+            "中文标签",
+            "v1.0~2",
+        ] {
+            assert!(
+                validated_reference(friendly).is_ok(),
+                "不该拒绝：{friendly}"
+            );
         }
-        let pair = load_image_file_diff(&path, "HEAD~1", "HEAD", "logo.png", None).expect("pair by HEAD~1");
+        let pair = load_image_file_diff(&path, "HEAD~1", "HEAD", "logo.png", None)
+            .expect("pair by HEAD~1");
         let before = pair.before.clone().expect("before side");
         let after = pair.after.clone().expect("after side");
         assert_eq!((before.width, after.width), (Some(1), Some(4)));
@@ -1345,14 +1598,35 @@ mod tests {
         assert_eq!(pair.to_reference, "HEAD");
         assert!(!pair.identical);
         // 相对写法与全 hash 必须落到同一对 blob 上。
-        let by_hash = load_image_file_diff(&path, &first, &second, "logo.png", None).expect("pair by hash");
+        let by_hash =
+            load_image_file_diff(&path, &first, &second, "logo.png", None).expect("pair by hash");
         assert_eq!(by_hash.before.clone().expect("hash before").oid, before.oid);
         assert_eq!(by_hash.after.clone().expect("hash after").oid, after.oid);
         // 中文分支 / 中文标签同样可读（git ref 语法允许非 ASCII）。
-        assert_eq!(describe_revision_blob(&path, "中文标签", "logo.png", None).expect("tag").oid, after.oid);
-        assert_eq!(describe_revision_blob(&path, "中文分支", "logo.png", None).expect("branch").oid, after.oid);
+        assert_eq!(
+            describe_revision_blob(&path, "中文标签", "logo.png", None)
+                .expect("tag")
+                .oid,
+            after.oid
+        );
+        assert_eq!(
+            describe_revision_blob(&path, "中文分支", "logo.png", None)
+                .expect("branch")
+                .oid,
+            after.oid
+        );
         // 拒掉的仍然是真正危险的写法：空白、控制字符、以 '-' 开头、shell 元字符。
-        for hostile in ["--output=/tmp/pwn", "-b", "a b", "HEAD\n--help", "x;rm", "a|b", "a\"b", "a'b", "$(id)"] {
+        for hostile in [
+            "--output=/tmp/pwn",
+            "-b",
+            "a b",
+            "HEAD\n--help",
+            "x;rm",
+            "a|b",
+            "a\"b",
+            "a'b",
+            "$(id)",
+        ] {
             assert!(validated_reference(hostile).is_err(), "必须拒绝：{hostile}");
         }
         // ref 内部的 '-' 不是选项开头。

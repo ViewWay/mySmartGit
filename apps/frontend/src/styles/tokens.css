@@ -9,40 +9,51 @@
   text-rendering: optimizeLegibility;
 
   /* Semantic surfaces. */
-  --surface-app: #151719;
-  --surface-sidebar: #1a1d20;
-  --surface-content: #202326;
-  --surface-elevated: #272b2f;
-  --surface-control: #2d3237;
-  --surface-hover: #343a40;
-  --surface-active: #3b4249;
-  --surface-sunken: #101214;
+  --surface-app: #1d1e22;
+  --surface-sidebar: #24262b;
+  --surface-content: #1d1e22;
+  --surface-elevated: #2a2b30;
+  --surface-control: #383a41;
+  --surface-hover: #2d2f35;
+  --surface-active: #393b42;
+  --surface-sunken: #141519;
   --surface-base: var(--surface-app);
   --surface-chrome: var(--surface-sidebar);
   --surface-raised: var(--surface-elevated);
+  /* Chrome surfaces from the Nimble-style redesign (titlebar / inspector / list rows / capsules). */
+  --surface-titlebar: #25272c;
+  --surface-inspector: #191a1e;
+  --surface-row-hover: #26282d;
+  --surface-row-selected: #31333a;
+  --surface-row-current: #3a3c44;
+  --surface-cap: #383a41;
+  --surface-cap-hover: #4b4d56;
+  /* 项目窗口：仓库徽标块与当前仓库行。 */
+  --surface-tile: #2b2d33;
+  --surface-project-current: #17181c;
 
   /* Semantic borders. */
-  --border-subtle: #2b3035;
-  --border: #3a4046;
-  --border-strong: #4a525a;
+  --border-subtle: #2c2e34;
+  --border: #373940;
+  --border-strong: #474a52;
 
   /* Semantic text. */
-  --text-primary: #e8eaed;
-  --text-secondary: #a8b0b8;
-  --text-tertiary: #7c858e;
+  --text-primary: #ffffff;
+  --text-secondary: #c0c2c9;
+  --text-tertiary: #989ba4;
   --text-inverse: #141617;
   --text-on-accent: #ffffff;
 
   /* Accent and state colors. */
-  --accent: #2f81f7;
-  --accent-hover: #4a93ff;
-  --accent-text: #7ab2ff;
+  --accent: #005dff;
+  --accent-hover: #1f6fff;
+  --accent-text: #5b93ff;
   --accent-dim: color-mix(in srgb, var(--accent) 18%, transparent);
   --accent-ring: color-mix(in srgb, var(--accent) 26%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 16%, transparent);
-  --success: #3fb950;
-  --warning: #d29922;
-  --danger: #f85149;
+  --success: #46b561;
+  --warning: #d5a03a;
+  --danger: #f0635c;
   --danger-solid: #da3633;
   --danger-hover: #f85149;
   --violet: #b392f0;
@@ -105,8 +116,8 @@
   --shadow-dialog: var(--shadow-2);
   --shadow-control-hover: var(--shadow-1);
   --overlay-backdrop: rgb(3 7 10 / 62%);
-  --scroll-thumb: #4a525a;
-  --scroll-thumb-hover: #5d666f;
+  --scroll-thumb: #4a4a4a;
+  --scroll-thumb-hover: #5d5d5d;
   --scroll-track: transparent;
   --kbd-text: #8b949e;
   --kbd-surface: var(--surface-sunken);
@@ -126,31 +137,40 @@
 
 .theme-light {
   color-scheme: light;
-  --surface-app: #f4f5f7;
-  --surface-sidebar: #fafafa;
+  --surface-app: #ffffff;
+  --surface-sidebar: #eef0f4;
   --surface-content: #ffffff;
-  --surface-elevated: #fafafa;
-  --surface-control: #f0f0f0;
-  --surface-hover: #eaf3ff;
-  --surface-active: #d9ebff;
-  --surface-sunken: #ebedf0;
+  --surface-elevated: #f9fafb;
+  --surface-control: #e3e6ec;
+  --surface-hover: #e4e8ee;
+  --surface-active: #d6dae2;
+  --surface-sunken: #e9ecf1;
   --surface-base: var(--surface-app);
   --surface-chrome: var(--surface-sidebar);
   --surface-raised: var(--surface-elevated);
+  --surface-titlebar: #f4f6f9;
+  --surface-inspector: #f6f8fa;
+  --surface-row-hover: #eef1f6;
+  --surface-row-selected: #e4e8ef;
+  --surface-row-current: #e2e6ee;
+  --surface-cap: #e3e6ec;
+  --surface-cap-hover: #d5d9e2;
+  --surface-tile: #dde0e7;
+  --surface-project-current: #e0e4ec;
 
-  --border-subtle: #e1e4e8;
-  --border: #d0d7de;
-  --border-strong: #b6bec8;
+  --border-subtle: #e9ecf1;
+  --border: #dfe3ea;
+  --border-strong: #c3c8d3;
 
-  --text-primary: #1f2328;
-  --text-secondary: #57606a;
-  --text-tertiary: #6e7781;
+  --text-primary: #1c1e24;
+  --text-secondary: #5c6068;
+  --text-tertiary: #6a6f78;
   --text-inverse: #ffffff;
   --text-on-accent: #ffffff;
 
-  --accent: #1677ff;
-  --accent-hover: #4096ff;
-  --accent-text: #0958d9;
+  --accent: #0b5ce6;
+  --accent-hover: #2870f0;
+  --accent-text: #0b52cf;
   --accent-dim: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-ring: rgba(22, 119, 255, .15);
   --focus-ring: rgba(22, 119, 255, .15);

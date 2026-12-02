@@ -5,7 +5,9 @@
 //! Git 一律以参数数组方式启动，绝不拼接 shell 命令。
 
 use crate::git;
-use crate::models::{BisectCommit, BisectStatus, BisectStep, DiffLine, ReflogEntry, RepositoryFile};
+use crate::models::{
+    BisectCommit, BisectStatus, BisectStep, DiffLine, ReflogEntry, RepositoryFile,
+};
 use std::path::{Path, PathBuf};
 
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -32,7 +34,11 @@ fn resolve_commit(root: &Path, reference: &str) -> Result<String, String> {
     }
     let commit = git::git_output_owned(
         root,
-        &["rev-parse".into(), "--verify".into(), format!("{object}^{{commit}}")],
+        &[
+            "rev-parse".into(),
+            "--verify".into(),
+            format!("{object}^{{commit}}"),
+        ],
     )?
     .trim()
     .to_string();
@@ -50,10 +56,10 @@ fn validated_revision_reference(reference: &str) -> Result<String, String> {
     if trimmed.is_empty() || trimmed.len() > 256 || trimmed.starts_with('-') {
         return Err("无效的引用".to_string());
     }
-    if !trimmed
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'@' | b'{' | b'}' | b'/' | b'-' | b'_' | b'.' | b':'))
-    {
+    if !trimmed.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+            || matches!(byte, b'@' | b'{' | b'}' | b'/' | b'-' | b'_' | b'.' | b':')
+    }) {
         return Err("引用包含不支持的字符".to_string());
     }
     Ok(trimmed.to_string())
@@ -72,9 +78,19 @@ fn commit_subject(root: &Path, hash: &str) -> (String, String, String, String) {
     .unwrap_or_default();
     let fields: Vec<&str> = output.trim().split('\x1f').collect();
     if fields.len() == 4 {
-        (fields[0].to_string(), fields[1].to_string(), fields[2].to_string(), fields[3].to_string())
+        (
+            fields[0].to_string(),
+            fields[1].to_string(),
+            fields[2].to_string(),
+            fields[3].to_string(),
+        )
     } else {
-        (hash[..hash.len().min(8)].to_string(), String::new(), String::new(), String::new())
+        (
+            hash[..hash.len().min(8)].to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
     }
 }
 
@@ -94,8 +110,7 @@ fn bisect_commit(root: &Path, hash: &str) -> BisectCommit {
 // ---------------------------------------------------------------------------
 
 fn git_dir(root: &Path) -> PathBuf {
-    let output = git::git_output(root, &["rev-parse", "--absolute-git-dir"])
-        .unwrap_or_default();
+    let output = git::git_output(root, &["rev-parse", "--absolute-git-dir"]).unwrap_or_default();
     let value = output.trim();
     if value.is_empty() {
         root.join(".git")
@@ -119,7 +134,11 @@ fn has_conflicting_operation(root: &Path) -> Option<&'static str> {
     }
     let conflicts = git::git_output_owned(
         root,
-        &["diff".into(), "--name-only".into(), "--diff-filter=U".into()],
+        &[
+            "diff".into(),
+            "--name-only".into(),
+            "--diff-filter=U".into(),
+        ],
     )
     .unwrap_or_default();
     if !conflicts.trim().is_empty() {
@@ -133,14 +152,23 @@ fn bisect_in_progress(root: &Path) -> bool {
     if dir.join("BISECT_START").is_file() {
         return true;
     }
-    git::git_output_owned(root, &["rev-parse".into(), "--verify".into(), "refs/bisect/bad".into()])
-        .map(|value| value.trim().len() == 40)
-        .unwrap_or(false)
+    git::git_output_owned(
+        root,
+        &[
+            "rev-parse".into(),
+            "--verify".into(),
+            "refs/bisect/bad".into(),
+        ],
+    )
+    .map(|value| value.trim().len() == 40)
+    .unwrap_or(false)
 }
 
 fn ensure_no_conflicting_operation(root: &Path, action: &str) -> Result<(), String> {
     if let Some(kind) = has_conflicting_operation(root) {
-        return Err(format!("当前存在未完成的 Git 操作（{kind}），请先完成或中止后再{action}"));
+        return Err(format!(
+            "当前存在未完成的 Git 操作（{kind}），请先完成或中止后再{action}"
+        ));
     }
     if bisect_in_progress(root) {
         return Err(format!("Bisect 排查正在进行，请先退出 Bisect 再{action}"));
@@ -151,7 +179,11 @@ fn ensure_no_conflicting_operation(root: &Path, action: &str) -> Result<(), Stri
 fn worktree_is_clean(root: &Path) -> bool {
     git::git_output_owned(
         root,
-        &["status".into(), "--porcelain".into(), "--ignore-submodules=dirty".into()],
+        &[
+            "status".into(),
+            "--porcelain".into(),
+            "--ignore-submodules=dirty".into(),
+        ],
     )
     .map(|value| value.trim().is_empty())
     .unwrap_or(false)
@@ -170,14 +202,13 @@ pub fn load_reflog_entries(
     let selector_ref: String = match branch {
         None => "HEAD".into(),
         Some(name) => {
-            git::git_output(
-                &root,
-                &["check-ref-format", "--branch", name.trim()],
-            )?;
+            git::git_output(&root, &["check-ref-format", "--branch", name.trim()])?;
             name.trim().to_string()
         }
     };
-    let limit = limit.unwrap_or(DEFAULT_REFLOG_LIMIT).clamp(1, MAX_REFLOG_LIMIT);
+    let limit = limit
+        .unwrap_or(DEFAULT_REFLOG_LIMIT)
+        .clamp(1, MAX_REFLOG_LIMIT);
     // %gd 选择器（带时间）、%gs 动作说明、%H/%h 新值、%s 提交标题、%an 作者、%cI 时间，
     // 记录间以 %x1e 定界。注意：git reflog 的 pretty 扩展不支持 %gS，动作类别由说明推导。
     let format = "%gd%x1f%gs%x1f%H%x1f%h%x1f%s%x1f%an%x1f%cI%x1e";
@@ -215,10 +246,9 @@ pub fn load_reflog_entries(
             .and_then(|value| value.strip_suffix('}'))
             .unwrap_or("")
             .to_string();
-        let ref_prefix = selector_ref.split_once('@').map_or_else(
-            || selector_ref.clone(),
-            |(prefix, _)| prefix.to_string(),
-        );
+        let ref_prefix = selector_ref
+            .split_once('@')
+            .map_or_else(|| selector_ref.clone(), |(prefix, _)| prefix.to_string());
         entries.push(ReflogEntry {
             selector: format!("{ref_prefix}@{{{index}}}"),
             dated_selector,
@@ -248,7 +278,10 @@ fn derive_reflog_action(subject: &str) -> String {
 
 /// 直接按引用（提交号 / reflog / stash 索引）列出该对象相对首个父提交的变更文件，
 /// 不经过提交图谱，因此不受图谱读取上限影响，历史对象始终可查。
-pub fn load_revision_files(repository_path: &str, reference: &str) -> Result<Vec<RepositoryFile>, String> {
+pub fn load_revision_files(
+    repository_path: &str,
+    reference: &str,
+) -> Result<Vec<RepositoryFile>, String> {
     let root = git::repository_root(repository_path)?;
     let reference = validated_revision_reference(reference)?;
     let hash = resolve_commit(&root, &reference)?;
@@ -284,7 +317,12 @@ pub fn load_revision_files(repository_path: &str, reference: &str) -> Result<Vec
             parent.clone(),
             hash.clone(),
         ],
-        None => vec!["diff".into(), "--numstat".into(), EMPTY_TREE.into(), hash.clone()],
+        None => vec![
+            "diff".into(),
+            "--numstat".into(),
+            EMPTY_TREE.into(),
+            hash.clone(),
+        ],
     };
     let numstat_output = git::git_output_owned(&root, &numstat_args)?;
     Ok(build_file_list(&numstat_output, &status_output))
@@ -361,10 +399,7 @@ pub fn load_revision_file_diff(
     }
     // 根提交：与空树比较。空树对象不是提交，无法走 resolve_commit，
     // 这里读取文件内容并按“全部新增”构造行，保证旧 stash/根提交仍可查看。
-    let text = git::git_output_owned(
-        &root,
-        &["show".into(), format!("{hash}:{file_path}")],
-    )?;
+    let text = git::git_output_owned(&root, &["show".into(), format!("{hash}:{file_path}")])?;
     if text.contains('\u{0}') {
         return Err("该文件是二进制文件，无法显示文本差异".to_string());
     }
@@ -397,7 +432,11 @@ pub fn checkout_reflog_entry(repository_path: &str, reference: &str) -> Result<(
 }
 
 /// 从 Reflog 条目创建新分支（不动当前分支）。
-pub fn create_branch_from_reflog_entry(repository_path: &str, reference: &str, branch: &str) -> Result<(), String> {
+pub fn create_branch_from_reflog_entry(
+    repository_path: &str,
+    reference: &str,
+    branch: &str,
+) -> Result<(), String> {
     let root = git::repository_root(repository_path)?;
     let reference = validated_revision_reference(reference)?;
     let hash = resolve_commit(&root, &reference)?;
@@ -467,8 +506,14 @@ fn read_bisect_terms(root: &Path) -> (String, String) {
     // 返回顺序统一为 (bad_term, good_term)。
     let content = std::fs::read_to_string(git_dir(root).join("BISECT_TERMS")).unwrap_or_default();
     let mut lines = content.lines().map(str::trim);
-    let bad = lines.next().filter(|value| !value.is_empty()).unwrap_or("bad");
-    let good = lines.next().filter(|value| !value.is_empty()).unwrap_or("good");
+    let bad = lines
+        .next()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("bad");
+    let good = lines
+        .next()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("good");
     (bad.to_string(), good.to_string())
 }
 
@@ -491,7 +536,12 @@ pub fn start_repository_bisect(
     let good_hash = resolve_commit(&root, good.trim())?;
     if git::git_output_owned(
         &root,
-        &["merge-base".into(), "--is-ancestor".into(), good_hash.clone(), bad_hash.clone()],
+        &[
+            "merge-base".into(),
+            "--is-ancestor".into(),
+            good_hash.clone(),
+            bad_hash.clone(),
+        ],
     )
     .is_err()
     {
@@ -515,7 +565,10 @@ pub fn start_repository_bisect(
     load_bisect_status(repository_path)
 }
 
-pub fn mark_repository_bisect(repository_path: &str, verdict: &str) -> Result<BisectStatus, String> {
+pub fn mark_repository_bisect(
+    repository_path: &str,
+    verdict: &str,
+) -> Result<BisectStatus, String> {
     let root = git::repository_root(repository_path)?;
     if !bisect_in_progress(&root) {
         return Err("当前没有进行中的 Bisect".into());
@@ -565,13 +618,23 @@ pub fn reset_repository_bisect(repository_path: &str) -> Result<(), String> {
     } else {
         original.clone()
     };
-    if let Err(error) = git::git_output_owned(&root, &["checkout".into(), "--force".into(), target.clone()]) {
+    if let Err(error) = git::git_output_owned(
+        &root,
+        &["checkout".into(), "--force".into(), target.clone()],
+    ) {
         return Err(format!("退出 Bisect 失败且无法回到 {target}：{error}"));
     }
-    let _ = git::git_output_owned(&root, &["update-ref".into(), "-d".into(), "refs/bisect/bad".into()]);
+    let _ = git::git_output_owned(
+        &root,
+        &["update-ref".into(), "-d".into(), "refs/bisect/bad".into()],
+    );
     let good_refs = git::git_output_owned(
         &root,
-        &["for-each-ref".into(), "--format=%(refname)".into(), "refs/bisect".into()],
+        &[
+            "for-each-ref".into(),
+            "--format=%(refname)".into(),
+            "refs/bisect".into(),
+        ],
     )
     .unwrap_or_default();
     for line in good_refs.lines() {
@@ -619,7 +682,11 @@ pub fn load_bisect_status(repository_path: &str) -> Result<BisectStatus, String>
         .map(str::to_string);
     let bad_hash = git::git_output_owned(
         &root,
-        &["rev-parse".into(), "--verify".into(), "refs/bisect/bad".into()],
+        &[
+            "rev-parse".into(),
+            "--verify".into(),
+            "refs/bisect/bad".into(),
+        ],
     )
     .ok()
     .map(|value| value.trim().to_string())
@@ -656,7 +723,11 @@ pub fn load_bisect_status(repository_path: &str) -> Result<BisectStatus, String>
                 .trim()
                 .parse::<usize>()
                 .unwrap_or(0);
-            let steps = if count <= 1 { 0 } else { (count as f64).log2().ceil() as usize };
+            let steps = if count <= 1 {
+                0
+            } else {
+                (count as f64).log2().ceil() as usize
+            };
             (count, steps)
         }
         None => (0, 0),
@@ -669,16 +740,23 @@ pub fn load_bisect_status(repository_path: &str) -> Result<BisectStatus, String>
             Some(bad) => {
                 let next = next_candidate(&root);
                 match next {
-                    Some(hash) if hash != *bad => format!("还剩 {remaining_count} 个提交待排查，下一步检查 {hash}"),
+                    Some(hash) if hash != *bad => {
+                        format!("还剩 {remaining_count} 个提交待排查，下一步检查 {hash}")
+                    }
                     _ => format!("还剩 {remaining_count} 个提交待排查"),
                 }
             }
             None => "Bisect 已开始，等待标记好/坏边界".into(),
         },
         original_branch,
-        current_commit: current_hash.as_deref().map(|hash| bisect_commit(&root, hash)),
+        current_commit: current_hash
+            .as_deref()
+            .map(|hash| bisect_commit(&root, hash)),
         bad_commit: bad_hash.as_deref().map(|hash| bisect_commit(&root, hash)),
-        good_commits: good_hashes.iter().map(|hash| bisect_commit(&root, hash)).collect(),
+        good_commits: good_hashes
+            .iter()
+            .map(|hash| bisect_commit(&root, hash))
+            .collect(),
         tested,
         remaining_count,
         steps_estimate,
@@ -759,7 +837,8 @@ mod recovery_tests {
         fs::create_dir_all(&path).expect("create recovery test repository");
         git::git_output(&path, &["init", "--initial-branch=main"]).expect("git init");
         git::git_output(&path, &["config", "user.name", "Branchline Recovery"]).expect("user name");
-        git::git_output(&path, &["config", "user.email", "recovery@example.com"]).expect("user email");
+        git::git_output(&path, &["config", "user.email", "recovery@example.com"])
+            .expect("user email");
         git::git_output(&path, &["config", "commit.gpgsign", "false"]).expect("disable gpg");
         fs::write(path.join("README.md"), "base\n").expect("write file");
         git::git_output(&path, &["add", "-A"]).expect("add");
@@ -807,7 +886,10 @@ mod recovery_tests {
         assert_eq!(entries[0].old_hash, entries[1].commit_hash);
         assert_eq!(entries[0].commit_hash, first);
         assert_eq!(entries[1].commit_hash, amended);
-        assert_eq!(entries[1].old_hash, original, "amend 条目的旧值应是被重写的原提交");
+        assert_eq!(
+            entries[1].old_hash, original,
+            "amend 条目的旧值应是被重写的原提交"
+        );
         assert!(entries[1].subject.contains("修订"));
         // 被 rewrite 掉的提交仍能在 reflog 中找到
         let located = entries
@@ -817,7 +899,8 @@ mod recovery_tests {
         assert_eq!(located.action, "commit");
 
         // 恢复动作 1：从条目创建分支（不影响当前分支）
-        create_branch_from_reflog_entry(&path, "HEAD@{2}", "recovery/from-reflog").expect("create branch");
+        create_branch_from_reflog_entry(&path, "HEAD@{2}", "recovery/from-reflog")
+            .expect("create branch");
         assert_eq!(
             git::git_output(root, &["rev-parse", "recovery/from-reflog"])
                 .expect("branch hash")
@@ -827,16 +910,20 @@ mod recovery_tests {
 
         // 恢复动作 2：按条目 reset 当前分支（hard 需确认）
         assert!(reset_repository_with_mode(&path, "HEAD@{2}", "hard", false).is_err());
-        reset_repository_with_mode(&path, "HEAD@{2}", "hard", true).expect("reset via reflog selector");
+        reset_repository_with_mode(&path, "HEAD@{2}", "hard", true)
+            .expect("reset via reflog selector");
         assert_eq!(head_hash(root), original);
 
         // 恢复动作 3：checkout 到 amend 后的提交（detached），工作区干净才允许
         git::git_output(root, &["checkout", "--detach", &first]).expect("detach first");
         checkout_reflog_entry(&path, &amended).expect("checkout entry");
         assert_eq!(head_hash(root), amended);
-        let current_branch = git::git_output(root, &["branch", "--show-current"])
-            .unwrap_or_default();
-        assert!(current_branch.trim().is_empty(), "detached 状态不应停在分支上");
+        let current_branch =
+            git::git_output(root, &["branch", "--show-current"]).unwrap_or_default();
+        assert!(
+            current_branch.trim().is_empty(),
+            "detached 状态不应停在分支上"
+        );
     }
 
     #[test]
@@ -850,9 +937,14 @@ mod recovery_tests {
         commit_file(root, "feature.txt", "y\n", "特性提交");
         git::git_output(root, &["checkout", "main"]).expect("checkout main");
 
-        let feature_entries = load_reflog_entries(&path, Some("feature"), None).expect("branch reflog");
-        assert!(feature_entries.iter().any(|entry| entry.commit_title == "特性提交"));
-        assert!(feature_entries.iter().all(|entry| entry.selector.starts_with("feature@{")));
+        let feature_entries =
+            load_reflog_entries(&path, Some("feature"), None).expect("branch reflog");
+        assert!(feature_entries
+            .iter()
+            .any(|entry| entry.commit_title == "特性提交"));
+        assert!(feature_entries
+            .iter()
+            .all(|entry| entry.selector.starts_with("feature@{")));
 
         // stash reflog 语义不变：refs/stash 不在 HEAD reflog 里混入
         commit_file(root, "tracked.txt", "clean\n", "基线文件");
@@ -860,7 +952,9 @@ mod recovery_tests {
         git::git_output(root, &["add", "tracked.txt"]).expect("stage");
         git::git_output(root, &["stash", "push", "-m", "临时保存"]).expect("stash push");
         let head_entries = load_reflog_entries(&path, None, None).expect("head reflog");
-        assert!(head_entries.iter().all(|entry| !entry.selector.contains("stash")));
+        assert!(head_entries
+            .iter()
+            .all(|entry| !entry.selector.contains("stash")));
         let stash_rows = git::git_output(root, &["reflog", "show", "--format=%H", "refs/stash"])
             .expect("stash reflog count keeps working");
         assert_eq!(stash_rows.lines().count(), 1);
@@ -882,12 +976,15 @@ mod recovery_tests {
         assert_eq!(files[0].add, 2);
 
         let diff = load_revision_file_diff(&path, &second, "notes.md", true).expect("diff");
-        assert!(diff.iter().any(|line| line.kind == "add" && line.code == "hello"));
+        assert!(diff
+            .iter()
+            .any(|line| line.kind == "add" && line.code == "hello"));
 
         // 初始（根）提交：父不存在，按“全部新增”呈现
         let root_files = load_revision_files(&path, &first).expect("root files");
         assert_eq!(root_files.len(), 1);
-        let root_diff = load_revision_file_diff(&path, &first, "README.md", true).expect("root diff");
+        let root_diff =
+            load_revision_file_diff(&path, &first, "README.md", true).expect("root diff");
         assert!(root_diff.iter().all(|line| line.kind == "add"));
 
         // stash 索引同样可直接取内容（不要求图谱里有该节点）
@@ -912,8 +1009,8 @@ mod recovery_tests {
         fs::write(root.join("a.txt"), "2\n").expect("write");
         git::git_output(root, &["add", "-A"]).expect("stage");
         commit_file(root, "b.txt", "b\n", "提交 b");
-        let staged_before = git::git_output(root, &["diff", "--cached", "--name-only"])
-            .expect("staged");
+        let staged_before =
+            git::git_output(root, &["diff", "--cached", "--name-only"]).expect("staged");
         assert!(staged_before.trim().is_empty());
 
         // hard 未确认必须拒绝
@@ -966,7 +1063,12 @@ mod recovery_tests {
             } else {
                 format!("ok-{index}\n")
             };
-            hashes.push(commit_file(root, "state.txt", &content, &format!("提交 {index}")));
+            hashes.push(commit_file(
+                root,
+                "state.txt",
+                &content,
+                &format!("提交 {index}"),
+            ));
         }
         let bad_set: std::collections::HashSet<String> = hashes[3..].iter().cloned().collect();
 
@@ -982,12 +1084,19 @@ mod recovery_tests {
             }
             // 标记当前检出候选后，Git 会自动检出下一个候选，无需额外 bisect next。
             let current = status.current_commit.expect("current commit");
-            let verdict = if bad_set.contains(&current.hash) { "bad" } else { "good" };
+            let verdict = if bad_set.contains(&current.hash) {
+                "bad"
+            } else {
+                "good"
+            };
             mark_repository_bisect(&path, verdict).expect("mark");
         }
         let final_status = load_bisect_status(&path).expect("final status");
         assert!(final_status.done);
-        assert!(!final_status.tested.is_empty(), "已测试步骤应可在状态中回放");
+        assert!(
+            !final_status.tested.is_empty(),
+            "已测试步骤应可在状态中回放"
+        );
         assert_eq!(
             final_status.bad_commit.expect("bad ref").hash,
             hashes[3],
@@ -1014,7 +1123,12 @@ mod recovery_tests {
         let first = head_hash(root);
         let mut last = first.clone();
         for index in 2..=6 {
-            last = commit_file(root, "s.txt", &format!("v{index}\n"), &format!("提交 {index}"));
+            last = commit_file(
+                root,
+                "s.txt",
+                &format!("v{index}\n"),
+                &format!("提交 {index}"),
+            );
         }
         // 顺序颠倒：good 必须是 bad 的祖先
         assert!(start_repository_bisect(&path, &first, &last, None, None).is_err());
@@ -1053,10 +1167,8 @@ mod recovery_tests {
         fs::write(root.join("conflict.txt"), "side\n").expect("write side");
         git::git_output(root, &["add", "-A"]).expect("add");
         git::git_output(root, &["commit", "-m", "分支改动"]).expect("commit");
-        let merge_result = git::git_output_owned(
-            root,
-            &["merge".into(), "--no-edit".into(), "main".into()],
-        );
+        let merge_result =
+            git::git_output_owned(root, &["merge".into(), "--no-edit".into(), "main".into()]);
         assert!(merge_result.is_err(), "预期合并冲突");
 
         // Bisect 启动必须被进行中的合并挡住

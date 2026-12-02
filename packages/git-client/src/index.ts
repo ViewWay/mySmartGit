@@ -116,6 +116,29 @@ export async function scanGitRepositories(root: string, maxDepth?: number) {
   return invoke<ScannedRepository[]>('scan_git_repositories', { root, maxDepth: maxDepth ?? null })
 }
 
+/** 项目页徽标：一批仓库的轻量状态汇总（一次 `git status --porcelain -b`）。 */
+export type RepositoryStatusSummary = {
+  path: string
+  name: string
+  /** HEAD 所在分支；游离 HEAD 时为空字符串。 */
+  branch: string
+  /** 游离 HEAD 的短哈希；非游离时为空字符串。 */
+  detachedHead: string
+  /** 上游分支简名；未设置上游时为 null。 */
+  upstream: string | null
+  ahead: number | null
+  behind: number | null
+  /** 工作区变更条目数（暂存 + 未暂存 + 未跟踪）。 */
+  changedFiles: number
+  /** status 失败原因（目录已删、不是仓库等）；成功时为 null。 */
+  error: string | null
+}
+
+/** 并发汇总一批仓库（后端限流、去重、最多 200 条）；顺序与输入一致。 */
+export async function loadRepositoryStatusSummaries(paths: string[]) {
+  return invoke<RepositoryStatusSummary[]>('repository_status_summaries', { paths })
+}
+
 export async function loadRepositoryHistory(path: string, commitLimit: number) {
   return invoke<RepositorySnapshot>('load_repository_history', { path, commitLimit })
 }
@@ -281,10 +304,6 @@ export async function abortRepositoryOperation(repositoryPath: string) {
 
 export async function previewRepositoryRebase(repositoryPath: string, onto: string) {
   return invoke<RebasePreview>('preview_repository_rebase', { repositoryPath, onto })
-}
-
-export async function loadFileHistory(repositoryPath: string, filePath: string) {
-  return invoke<FileHistoryEntry[]>('load_file_history', { repositoryPath, filePath })
 }
 
 export async function loadFileCommitDiff(repositoryPath: string, commit: string, filePath: string, showWhitespace = true) {
@@ -1144,6 +1163,7 @@ export type {
   HostingPullRequestDetail,
   HostingReviewComment,
   ReviewPublishResult,
+  ReviewReplyResult,
   CreatePullRequestInput,
 } from '@branchline/git-models'
 
@@ -1220,6 +1240,18 @@ export async function publishHostingReview(repositoryPath: string, number: numbe
     repositoryPath,
     number,
     threadIds,
+  })
+}
+
+/**
+ * B5 向已发布的评审线程远端回帖。业务失败（未发布、远端讨论不存在、平台报错）不抛异常，
+ * 以 ok=false + error 返回；成功带新建远端评论的 id 与链接。
+ */
+export async function publishHostingReviewReply(repositoryPath: string, threadId: string, body: string) {
+  return invoke<import('@branchline/git-models').ReviewReplyResult>('publish_hosting_review_reply', {
+    repositoryPath,
+    threadId,
+    body,
   })
 }
 

@@ -74,7 +74,8 @@ type SlotTransition = {
   toSlot: number
 }
 
-const GRAPH_COLORS = ['#36cfc9', '#9254de', '#fa8c16', '#52c41a', '#f759ab', '#597ef7', '#13c2c2', '#eb2f96']
+// Nimble 式泳道色板：蓝/绿/红/紫优先，与分支胶囊实底白字配套。
+const GRAPH_COLORS = ['#2f6bff', '#22a06b', '#e5484d', '#8e6bd6', '#e6a23c', '#13c2c2', '#f759ab', '#8fa3ae']
 
 function commitKey(commit: GraphCommit) {
   return commit.fullHash || commit.id
