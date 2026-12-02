@@ -1,7 +1,7 @@
 // useReviewThreads：审查线程的状态机核心（纯逻辑、无 React）+ React hook 壳。
 // 状态机可脱离 React 单测（useReviewThreads.test.ts），hook 只负责订阅与生命周期。
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import type { ReviewThread, ReviewThreadSide } from '@branchline/git-models'
+import type { ReviewReplyResult, ReviewThread, ReviewThreadSide } from '@branchline/git-models'
 import * as model from './reviewModel'
 import { desktopReviewBackend, type ReviewBackend } from './reviewStore'
 
@@ -94,6 +94,43 @@ export function createReviewController(options: {
     },
     reply(threadId: string, body: string, author: string) {
       const comment = model.buildComment(author, body, now())
+      // 远端线程：先把回复发到托管平台（可取消能力缺失的 backend 退化为本地追加），成功后再本地落盘。
+      const target = state.threads.find((thread) => thread.id === threadId)
+      if (target?.remote && options.backend.publishReply && repositoryPath) {
+        const path = repositoryPath
+        version += 1
+        const run = version
+        const snapshot = state.threads
+        setState({ threads: model.withRepliedComment(state.threads, threadId, comment), error: null })
+        options.backend
+          .publishReply(path, threadId, body)
+          .then((result: ReviewReplyResult) => {
+            if (run !== version) return
+            if (!result.ok) {
+              // 远端失败：整体回滚并展示原因（本地不落盘，避免“看起来已回复”的错觉）。
+              setState({
+                threads: snapshot,
+                error: result.error || 'review reply failed',
+              })
+              return
+            }
+            // 乐观态已含新评论，直接送存当前线程。
+            return options.backend
+              .upsert(path, state.threads.find((thread) => thread.id === threadId) ?? target)
+              .then((saved) => {
+                if (run !== version) return
+                setState({ threads: model.withUpsertedThread(state.threads, saved), error: null })
+              })
+          })
+          .catch((reason: unknown) => {
+            if (run !== version) return
+            setState({
+              threads: snapshot,
+              error: reason instanceof Error ? reason.message : String(reason),
+            })
+          })
+        return
+      }
       runOptimistic(
         (threads) => model.withRepliedComment(threads, threadId, comment),
         () => {

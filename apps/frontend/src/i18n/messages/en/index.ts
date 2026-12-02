@@ -7,6 +7,7 @@ import { menu } from './menu'
 import { nav } from './nav'
 import { operation } from './operation'
 import { preferences } from './preferences'
+import { projects } from './projects'
 import { repository } from './repository'
 import { review } from './review'
 import { settings } from './settings'
@@ -26,6 +27,7 @@ export const en = {
   ...tools,
   ...settings,
   ...preferences,
+  ...projects,
   ...updates,
   ...errors,
   ...menu,

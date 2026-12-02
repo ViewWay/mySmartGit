@@ -1,5 +1,7 @@
 # Branchline W6 桌面端体验完善实施计划
 
+> **状态（2026-12-01 回填）**：P0–P4 全部任务已落地；勾选为事后回填。验证基线：`pnpm typecheck`、`pnpm test:frontend`、`pnpm check:i18n`（baseline 0）、`pnpm check:error-codes`、`cargo test`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 Branchline 桌面端具备完整中英文界面、Sourcetree 同构原生菜单、数十种编程语言高亮，以及更接近专业 Git 客户端的视觉与 Diff 阅读体验。
@@ -43,7 +45,7 @@
 - Produces: `formatDate(language, value, options?)`、`formatRelative(language, value, now?)`、`formatNumber(language, value, options?)`
 - Produces: zh 领域导出常量 `common, nav, history, diff, stage, operation, repository, tools, settings, preferences, updates, errors, menu`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `apps/frontend/src/i18n/i18n.test.ts` 追加：
 
@@ -84,12 +86,12 @@ describe('i18n dictionaries', () => {
 })
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/i18n/i18n.test.ts --reporter=dot`
 Expected: FAIL — 找不到 `./messages/en`、`tp`、`formatRelative`。
 
-- [ ] **Step 3: 建立 zh/en 领域字典**
+- [x] **Step 3: 建立 zh/en 领域字典**
 
 `zh/diff.ts` 示例（其余域按同样结构建立）：
 
@@ -161,7 +163,7 @@ import type { MessageKey } from '../zh'
 export const en = { ...common, ...nav, ...history, ...diff, ...stage, ...operation, ...repository, ...tools, ...settings, ...preferences, ...updates, ...errors, ...menu } satisfies Record<MessageKey, string>
 ```
 
-- [ ] **Step 4: 实现 format/plural 与新的 store**
+- [x] **Step 4: 实现 format/plural 与新的 store**
 
 `format.ts`：
 
@@ -230,12 +232,12 @@ export function tp(language: Language, key: string, count: number, params?: Reco
 
 `useI18n()` 返回 `t: (key: MessageKey, params?) => string`、`tp`、`formatDate`、`formatRelative`、`formatNumber`。`t` 内部仍调用 `translate`，使动态代码也能复用。
 
-- [ ] **Step 5: 运行测试**
+- [x] **Step 5: 运行测试**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/i18n/i18n.test.ts --reporter=dot && pnpm typecheck`
 Expected: PASS；typecheck 无错误。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add apps/frontend/src/i18n
@@ -258,7 +260,7 @@ git commit -m "feat(i18n): 建立领域字典、单复数与本地化格式化"
 - Produces: `scanI18n(rootDir): { total: number; files: Record<string, number> }`
 - Produces: `npm run check:i18n`、`npm run check:i18n:update`、`npm run check:error-codes`
 
-- [ ] **Step 1: 写扫描器测试**
+- [x] **Step 1: 写扫描器测试**
 
 `scripts/lib/i18n-scan.test.mjs`：
 
@@ -284,12 +286,12 @@ describe('scanSource', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `node --test scripts/lib/i18n-scan.test.mjs`（若仓库没有 node test 依赖则用 `pnpm --filter @branchline/frontend exec vitest run ../../scripts/lib/i18n-scan.test.mjs`）
 Expected: FAIL — 模块不存在。
 
-- [ ] **Step 3: 实现扫描器**
+- [x] **Step 3: 实现扫描器**
 
 `scripts/lib/i18n-scan.mjs` 使用 TypeScript 编译器 API：
 
@@ -366,12 +368,12 @@ console.log(`i18n coverage OK: ${total} occurrences (baseline ${baseline.total})
 "check:error-codes": "node scripts/check-error-codes.mjs"
 ```
 
-- [ ] **Step 4: 生成初始 baseline**
+- [x] **Step 4: 生成初始 baseline**
 
 Run: `pnpm check:i18n:update && pnpm check:i18n`
 Expected: baseline 记录当前约 2,700 处；再次运行输出 `i18n coverage OK`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add package.json scripts
@@ -393,7 +395,7 @@ git commit -m "feat(i18n): 新增覆盖率基线扫描与错误码校验脚本"
 - Produces: `getPreferences()`、`setPreference<K>(key, value)`、`subscribePreferences(listener)`、`usePreferences()`
 - 旧键兼容：`branchline.theme.v1`、`branchline.diffView.v1`、`branchline.diffFontSize.v1`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -427,12 +429,12 @@ describe('preferences', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/preferences.test.ts --reporter=dot`
 Expected: FAIL — 模块不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 ```ts
 import { useSyncExternalStore } from 'react'
@@ -514,7 +516,7 @@ export function resetPreferencesForTests() {
 }
 ```
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/preferences.test.ts --reporter=dot && pnpm typecheck`
 Expected: PASS。
@@ -540,7 +542,7 @@ git commit -m "feat(preferences): 新增共享偏好存储与旧键迁移"
 - Produces: `errorPresentation(error, t): { message: string; detail?: string }`
 - `invoke` 统一抛出 `BranchlineCommandError`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `packages/git-client/src/errors.test.ts`：
 
@@ -591,12 +593,12 @@ describe('errorPresentation', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run ../../packages/git-client/src/errors.test.ts src/errors.test.ts --reporter=dot`
 Expected: FAIL — 模块不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `packages/git-client/src/errors.ts`：
 
@@ -673,7 +675,7 @@ export function errorPresentation(error: unknown, t: Translate) {
 
 在 `errors.ts` 字典中补充 `errors.unknown`、`errors.desktopOnly`、`errors.git.fetch.failed` 两语条目，供测试与首批接入使用。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run ../../packages/git-client/src/errors.test.ts src/errors.test.ts --reporter=dot && pnpm typecheck`
 Expected: PASS。
@@ -703,12 +705,12 @@ git commit -m "feat(errors): 统一命令错误结构与前端呈现"
 - Produces: `buildDiffHighlightIndex(rows, language): Map<number, SyntaxToken[]>`（纯函数，便于测试）
 - Produces: `useDiffHighlights(rows, filePath): Map<number, SyntaxToken[]>`
 
-- [ ] **Step 1: 安装依赖**
+- [x] **Step 1: 安装依赖**
 
 Run: `pnpm --filter @branchline/frontend add @codemirror/language-data`
 Expected: 安装成功，lockfile 更新。
 
-- [ ] **Step 2: 写失败测试**
+- [x] **Step 2: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest'
@@ -760,12 +762,12 @@ describe('buildDiffHighlightIndex', () => {
 })
 ```
 
-- [ ] **Step 3: 运行确认失败**
+- [x] **Step 3: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/syntax --reporter=dot`
 Expected: FAIL — 模块不存在。
 
-- [ ] **Step 4: 实现 languages.ts**
+- [x] **Step 4: 实现 languages.ts**
 
 ```ts
 import { LanguageDescription } from '@codemirror/language'
@@ -792,7 +794,7 @@ export function matchLanguage(path: string): LanguageDescription | null {
 }
 ```
 
-- [ ] **Step 5: 实现 highlight.ts**
+- [x] **Step 5: 实现 highlight.ts**
 
 ```ts
 import type { Language, LanguageDescription } from '@codemirror/language'
@@ -840,7 +842,7 @@ export function clearHighlightCache() {
 }
 ```
 
-- [ ] **Step 6: 实现 diffHighlights.ts**
+- [x] **Step 6: 实现 diffHighlights.ts**
 
 ```ts
 import type { Language } from '@codemirror/language'
@@ -892,7 +894,7 @@ export function useDiffHighlights(rows: RepositoryDiffLine[], path: string) {
 }
 ```
 
-- [ ] **Step 7: 运行测试并提交**
+- [x] **Step 7: 运行测试并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/syntax --reporter=dot && pnpm typecheck`
 Expected: PASS（若 `Makefile` 映射名称与 language-data 实际名称不同，按实际 `languages` 名称修正测试与覆盖表）。
@@ -916,7 +918,7 @@ git commit -m "feat(syntax): 新增语言注册表、分组高亮与 Diff 索引
 - Consumes: `useDiffHighlights(rows, path)`、`SyntaxToken`
 - Produces: `HighlightedCode({ code, tokens?, filePath })`（保留旧调用兼容）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `DiffPanel.test.ts` 追加纯渲染断言：
 
@@ -931,12 +933,12 @@ it('renders pre-tokenized classes', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/diff/DiffPanel.test.ts --reporter=dot`
 Expected: FAIL — `tokens` 未定义或类名缺失。
 
-- [ ] **Step 3: 改造 HighlightedCode**
+- [x] **Step 3: 改造 HighlightedCode**
 
 保留 memo 组件，新增可选 `tokens`；有 tokens 时直接渲染 `span.tok-*`，无 tokens 时保持现有 tokenizer 作为兜底（迁移完成后删除）。
 
@@ -950,7 +952,7 @@ export const HighlightedCode = memo(function HighlightedCode({ code, filePath, t
 })
 ```
 
-- [ ] **Step 4: DiffPanel 构建索引**
+- [x] **Step 4: DiffPanel 构建索引**
 
 在 `sourceRows` 之后：
 
@@ -970,7 +972,7 @@ const diffHighlights = useDiffHighlights(sourceRows, activeFileInfo?.path ?? '')
 <HighlightedCode code={row.code} filePath={activeFileInfo?.path ?? ''} tokens={diffHighlights.get(sourceIndex)}/>
 ```
 
-- [ ] **Step 5: 补 token 样式**
+- [x] **Step 5: 补 token 样式**
 
 在 `styles/tokens.css` 新增 `--syntax-function/property/tag/attribute/operator/punctuation/meta/regexp/inserted/deleted/invalid`；在 `styles/features.css` 新增：
 
@@ -988,7 +990,7 @@ const diffHighlights = useDiffHighlights(sourceRows, activeFileInfo?.path ?? '')
 .tok-invalid { color: var(--danger); }
 ```
 
-- [ ] **Step 6: 验证并提交**
+- [x] **Step 6: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/diff --reporter=dot && pnpm typecheck && pnpm build`
 Expected: PASS；构建成功，确认语言包按需分包。
@@ -1013,7 +1015,7 @@ git commit -m "feat(diff): Diff 行改用 Lezer 分组高亮"
 - Produces: `ConflictCodeEditor` 新增 props `labels?: { current: string; incoming: string; both: string }`
 - 删除静态 `languageForPath` 与 6 个 lang 包直接依赖（由 language-data 传递）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```tsx
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -1029,12 +1031,12 @@ it('renders localized conflict actions', () => {
 
 （若组件无法在无 DOM 环境渲染 CodeMirror，改为测试 `buildConflictActions(labels)` 纯函数并断言返回值；不得留下跳过测试。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/operation/ConflictCodeEditor.test.tsx --reporter=dot`
 Expected: FAIL — props/本地化不存在。
 
-- [ ] **Step 3: 改造语言加载**
+- [x] **Step 3: 改造语言加载**
 
 删除 `@codemirror/lang-*` 静态导入与 `languageForPath`，改为：
 
@@ -1054,7 +1056,7 @@ function useEditorLanguage(filePath: string) {
 
 创建编辑器后，在语言变化时 `languageCompartment.current.reconfigure(language)`；初始 state 使用 `languageCompartment.current.of([])`。
 
-- [ ] **Step 4: 本地化块操作**
+- [x] **Step 4: 本地化块操作**
 
 `ConflictActionsWidget` 构造函数接收 `labels`，`toDOM()` 使用 `labels.current/incoming/both`。App 调用处传入 `t('operation.conflict.useCurrent')` 等。字典新增：
 
@@ -1069,7 +1071,7 @@ function useEditorLanguage(filePath: string) {
 'operation.conflict.keepBoth': 'Keep both changes',
 ```
 
-- [ ] **Step 5: 验证并提交**
+- [x] **Step 5: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/operation --reporter=dot && pnpm typecheck && pnpm build`
 Expected: PASS。
@@ -1095,7 +1097,7 @@ git commit -m "feat(conflict): 冲突编辑器按文件动态加载语言并本�
 - Produces event: `menu-action` `{ id, payload? }`
 - Produces Rust `MenuState` 字段与 spec 5.2 一致
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `menu.rs` 底部：
 
@@ -1130,12 +1132,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test --manifest-path apps/desktop/Cargo.toml menu:: --quiet`
 Expected: FAIL — 模块/函数不存在。
 
-- [ ] **Step 3: 实现菜单结构与状态**
+- [x] **Step 3: 实现菜单结构与状态**
 
 `menu.rs` 包含：
 
@@ -1299,12 +1301,12 @@ menu::sync_menu_state,
 
 `RecentRepository` 派生 `PartialEq, Eq` 以支持重建判断；`MenuState` 派生 `Clone`。
 
-- [ ] **Step 4: 运行 Rust 测试**
+- [x] **Step 4: 运行 Rust 测试**
 
 Run: `CARGO_TARGET_DIR=/Users/yimiliya/github/mySmartGit/apps/desktop/target cargo test --manifest-path apps/desktop/Cargo.toml menu:: --quiet && CARGO_TARGET_DIR=/Users/yimiliya/github/mySmartGit/apps/desktop/target cargo check --manifest-path apps/desktop/Cargo.toml`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add apps/desktop/src/menu.rs apps/desktop/src/lib.rs
@@ -1330,7 +1332,7 @@ git commit -m "feat(menu): 新增 Sourcetree 同构原生菜单与状态同步�
 - Produces: `PreferencesDialog({ open, page, onClose, onPageChange })`
 - 菜单 action id 与 App 行为映射（见 Step 4）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `menuBridge.test.ts` 测试纯映射：
 
@@ -1345,12 +1347,12 @@ it('maps every menu id to a handler', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/menu --reporter=dot`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现 useNativeMenu**
+- [x] **Step 3: 实现 useNativeMenu**
 
 ```ts
 import { useEffect, useRef } from 'react'
@@ -1403,7 +1405,7 @@ export function useNativeMenu(onAction: (id: string) => void, labels: Record<str
 
 网络请求失败时静默（菜单是增强功能，不能阻塞 UI）。
 
-- [ ] **Step 4: App 接入**
+- [x] **Step 4: App 接入**
 
 在 App 内新增：
 
@@ -1462,15 +1464,15 @@ const runMenuAction = useCallback((id: string) => {
 
 `useNativeMenu(runMenuAction, menuLabels, menuState)`，其中 `menuLabels` 由 zh/en `menu` 域按当前语言生成（`Object.fromEntries` 已有键），`menuState` 由 repository、operation、selected、collapsed、preferences、language、recentRepositories 派生。
 
-- [ ] **Step 5: 实现 PreferencesDialog**
+- [x] **Step 5: 实现 PreferencesDialog**
 
 左栏“通用/更新”；通用页绑定 `usePreferences()`：语言 CompactSelect、主题、Diff 布局、自动换行、显示空白、字号；更新页渲染 `<UpdatePanel/>`。菜单与侧栏“版本与更新”打开更新页，删除 App 中独立 `<UpdateDialog>`。
 
-- [ ] **Step 6: 快捷键去重**
+- [x] **Step 6: 快捷键去重**
 
 `App.tsx` keydown 处理器在 `isTauriRuntime()` 为真时跳过原生菜单已接管的组合：`⌘N/⌘O/⇧⌘O/⇧⌘W/⌘F/⌘Enter/⌘B/⌘,/⌘+/⌘-/⌘0/⇧⌘F/⌥⌘P/⇧⌘P`；浏览器预览保留全部。`⌘P`、`⌘/`、`w/t/?` 等未进入菜单的快捷键不变。
 
-- [ ] **Step 7: 验证并提交**
+- [x] **Step 7: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/menu --reporter=dot && pnpm typecheck && pnpm build`
 Expected: PASS。
@@ -1498,7 +1500,7 @@ git commit -m "feat(menu): 前端菜单桥、偏好设置对话框与快捷键�
 - 保留旧变量名，新增 `--surface-app/sidebar/content/elevated`、`--border-subtle/border/border-strong`、`--text-primary/secondary/tertiary/inverse`、`--diff-add-bg/diff-del-bg/diff-add-gutter/diff-del-gutter/diff-hunk-bg`
 - 字体栈与密度按 spec 7.3
 
-- [ ] **Step 1: 更新样式测试**
+- [x] **Step 1: 更新样式测试**
 
 把对旧具体值的断言改为令牌存在性/映射断言：
 
@@ -1515,12 +1517,12 @@ it('keeps legacy aliases mapped to new tokens', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/styles.test.ts --reporter=dot`
 Expected: FAIL — 新令牌不存在。
 
-- [ ] **Step 3: 重写 tokens.css**
+- [x] **Step 3: 重写 tokens.css**
 
 暗色示例：
 
@@ -1591,11 +1593,11 @@ Expected: FAIL — 新令牌不存在。
 
 `.theme-light` 给出对应浅色值，对比度 ≥ 4.5:1；旧语法变量名映射到新的 `--syntax-*`。
 
-- [ ] **Step 4: 组件精修**
+- [x] **Step 4: 组件精修**
 
 统一按钮高度 24/28/32、segmented 间距 2px、输入框焦点环 `0 0 0 2px var(--accent-dim)`、弹窗圆角 `--radius-lg`、阴影 `--shadow-2`、滚动条 10px、Diff 行高与增删 gutter 使用 `--diff-*-gutter`、空状态图标/文案层级、状态栏 26px。不改布局结构。
 
-- [ ] **Step 5: 验证并提交**
+- [x] **Step 5: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/styles.test.ts --reporter=dot && pnpm typecheck && pnpm build`
 Expected: PASS。
@@ -1621,7 +1623,7 @@ git commit -m "style(ui): 升级语义令牌与核心组件视觉"
 - Produces: `buildLineHeights(lines, options): number[]`、`buildOffsets(heights): number[]`、`offsetAtIndex(offsets, index): number`、`indexAtOffset(offsets, offset): number`
 - Produces: `useCodeMeasurer(fontFamily, fontSize): (text: string) => number`（DOM 环境 canvas；测试注入假测量器）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest'
@@ -1651,12 +1653,12 @@ describe('wrapModel', () => {
 })
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/diff/wrapModel.test.ts --reporter=dot`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现 wrapModel**
+- [x] **Step 3: 实现 wrapModel**
 
 ```ts
 export interface WrapOptions {
@@ -1695,7 +1697,7 @@ export function indexAtOffset(offsets: number[], offset: number) {
 }
 ```
 
-- [ ] **Step 4: DiffPanel 可变行高**
+- [x] **Step 4: DiffPanel 可变行高**
 
 - `const preferences = usePreferences()`；`wrapEnabled = preferences.wordWrap`。
 - `measure = useCodeMeasurer(getComputedStyle code font...)`；不可用或未开启换行时按字符数近似。
@@ -1707,7 +1709,7 @@ export function indexAtOffset(offsets: number[], offset: number) {
 - `!wrapEnabled` 时 heights 全等，行为与改造前一致（现有 DiffPanel 测试必须全绿）。
 - CSS：`.code-row, .split-code-side { white-space: pre-wrap; overflow-wrap: anywhere; }` 仅在 `.diff-panel.word-wrap` 下启用；代码字体保持等宽。
 
-- [ ] **Step 5: 验证并提交**
+- [x] **Step 5: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/features/diff --reporter=dot && pnpm typecheck && pnpm build`
 Expected: PASS，现有滚动/定位测试不回归。
@@ -1732,10 +1734,10 @@ git commit -m "feat(diff): 自动换行与可变行高虚拟滚动"
 - `apps/frontend/src/features/repository/*`（16 个文件）
 - 字典：`common.ts`、`nav.ts`、`repository.ts`
 
-- [ ] **Step 1:** 迁移 App 顶栏、侧栏、状态栏、通知、上下文菜单、空状态。
-- [ ] **Step 2:** 迁移仓库管理、快速切换、详情、结构树、Worktree、Submodule、ForcePush 对话框。
-- [ ] **Step 3:** 日期/时间/数字调用改为 `formatDate/formatRelative/formatNumber`。
-- [ ] **Step 4:** 运行 `pnpm check:i18n`、`pnpm typecheck`、相关 vitest；提交：
+- [x] **Step 1:** 迁移 App 顶栏、侧栏、状态栏、通知、上下文菜单、空状态。
+- [x] **Step 2:** 迁移仓库管理、快速切换、详情、结构树、Worktree、Submodule、ForcePush 对话框。
+- [x] **Step 3:** 日期/时间/数字调用改为 `formatDate/formatRelative/formatNumber`。
+- [x] **Step 4:** 运行 `pnpm check:i18n`、`pnpm typecheck`、相关 vitest；提交：
 
 ```bash
 git add apps/frontend/src/App.tsx apps/frontend/src/components apps/frontend/src/features/repository apps/frontend/src/i18n/messages
@@ -1748,10 +1750,10 @@ git commit -m "i18n(shell): 迁移壳层、导航与仓库管理文案"
 - `features/history/*`、`features/diff/*`、`features/tree/*`、`features/compare/*`
 - 字典：`history.ts`、`diff.ts`、`repository.ts`
 
-- [ ] **Step 1:** 迁移提交列表、详情、筛选、搜索摘要、临时提交、相对时间。
-- [ ] **Step 2:** 迁移 Diff 工具栏、右键菜单、块操作提示、图片/二进制视图、比较页。
-- [ ] **Step 3:** 迁移文件树浏览与提交树。
-- [ ] **Step 4:** 验证并提交：
+- [x] **Step 1:** 迁移提交列表、详情、筛选、搜索摘要、临时提交、相对时间。
+- [x] **Step 2:** 迁移 Diff 工具栏、右键菜单、块操作提示、图片/二进制视图、比较页。
+- [x] **Step 3:** 迁移文件树浏览与提交树。
+- [x] **Step 4:** 验证并提交：
 
 ```bash
 git add apps/frontend/src/features/history apps/frontend/src/features/diff apps/frontend/src/features/tree apps/frontend/src/features/compare apps/frontend/src/i18n/messages
@@ -1764,10 +1766,10 @@ git commit -m "i18n(history): 迁移历史、Diff、比较与文件树文案"
 - `features/staging/*`、`features/operation/*`、`features/merge/*`、`features/branch/*`
 - 字典：`stage.ts`、`operation.ts`、`repository.ts`
 
-- [ ] **Step 1:** 迁移暂存页、提交表单、草稿/冲突提示、块操作。
-- [ ] **Step 2:** 迁移合并/变基/Cherry-pick/Reset/Revert 对话框与进行中操作面板。
-- [ ] **Step 3:** 迁移分支创建与合并队列。
-- [ ] **Step 4:** 验证并提交：
+- [x] **Step 1:** 迁移暂存页、提交表单、草稿/冲突提示、块操作。
+- [x] **Step 2:** 迁移合并/变基/Cherry-pick/Reset/Revert 对话框与进行中操作面板。
+- [x] **Step 3:** 迁移分支创建与合并队列。
+- [x] **Step 4:** 验证并提交：
 
 ```bash
 git add apps/frontend/src/features/staging apps/frontend/src/features/operation apps/frontend/src/features/merge apps/frontend/src/features/branch apps/frontend/src/i18n/messages
@@ -1780,11 +1782,11 @@ git commit -m "i18n(operation): 迁移暂存、操作与合并文案"
 - `features/remote/*`、`features/stash/*`、`features/recovery/*`、`features/search/*`
 - 字典：`repository.ts`、`tools.ts`、`operation.ts`
 
-- [ ] **Step 1:** 迁移 Remote/Tag/Worktree 关联操作、报告消息。
-- [ ] **Step 2:** 迁移 Stash 列表与操作。
-- [ ] **Step 3:** 迁移 Reflog/Bisect/Reset/Recovery。
-- [ ] **Step 4:** 迁移深度搜索、替换流程、搜索结果。
-- [ ] **Step 5:** 验证并提交：
+- [x] **Step 1:** 迁移 Remote/Tag/Worktree 关联操作、报告消息。
+- [x] **Step 2:** 迁移 Stash 列表与操作。
+- [x] **Step 3:** 迁移 Reflog/Bisect/Reset/Recovery。
+- [x] **Step 4:** 迁移深度搜索、替换流程、搜索结果。
+- [x] **Step 5:** 验证并提交：
 
 ```bash
 git add apps/frontend/src/features/remote apps/frontend/src/features/stash apps/frontend/src/features/recovery apps/frontend/src/features/search apps/frontend/src/i18n/messages
@@ -1797,9 +1799,9 @@ git commit -m "i18n(recovery): 迁移远程、Stash、恢复与搜索文案"
 - `features/settings/*`、`features/credentials/*`、`features/hosting/*`、`features/terminal/*`、`features/ai/*`、`features/lfs/*`、`features/flow/*`、`features/history-edit/*`
 - 字典：`settings.ts`、`tools.ts`、`preferences.ts`
 
-- [ ] **Step 1:** 迁移各面板标题、按钮、空状态、表单校验、提示消息。
-- [ ] **Step 2:** 迁移终端菜单/快捷键提示、命令流水线；AI 提交消息状态；LFS/Gitflow 引导。
-- [ ] **Step 3:** 验证并提交：
+- [x] **Step 1:** 迁移各面板标题、按钮、空状态、表单校验、提示消息。
+- [x] **Step 2:** 迁移终端菜单/快捷键提示、命令流水线；AI 提交消息状态；LFS/Gitflow 引导。
+- [x] **Step 3:** 验证并提交：
 
 ```bash
 git add apps/frontend/src/features apps/frontend/src/i18n/messages
@@ -1813,8 +1815,8 @@ git commit -m "i18n(tools): 迁移设置、集成、终端与工作流文案"
 - `apps/frontend/src/styles.test.ts`
 - 任何仍含中文的 `*.ts(x)`
 
-- [ ] **Step 1:** 运行 `pnpm check:i18n` 找出剩余计数；逐文件清理（技术字符串加 `// i18n-allow`）。
-- [ ] **Step 2:** 把 `styles.test.ts` 中的中文源码字符串断言替换为字典键/组件行为断言，例如：
+- [x] **Step 1:** 运行 `pnpm check:i18n` 找出剩余计数；逐文件清理（技术字符串加 `// i18n-allow`）。
+- [x] **Step 2:** 把 `styles.test.ts` 中的中文源码字符串断言替换为字典键/组件行为断言，例如：
 
 ```ts
 it('localizes the committer filter', () => {
@@ -1824,8 +1826,8 @@ it('localizes the committer filter', () => {
 })
 ```
 
-- [ ] **Step 3:** 运行 `pnpm check:i18n:update`，确认 baseline `total` 为 0；`pnpm check:i18n` 输出 OK。
-- [ ] **Step 4:** 运行全套前端测试并提交：
+- [x] **Step 3:** 运行 `pnpm check:i18n:update`，确认 baseline `total` 为 0；`pnpm check:i18n` 输出 OK。
+- [x] **Step 4:** 运行全套前端测试并提交：
 
 ```bash
 git add scripts/i18n-baseline.json apps/frontend/src
@@ -1850,7 +1852,7 @@ git commit -m "i18n: 完成全量迁移并清零硬编码中文基线"
 - Produces: `CommandError::new(code)`、`.param(key, value)`、`.detail(message)`、`From<git error>`
 - 命令宏 `Result<T, CommandError>`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```rust
 #[test]
@@ -1870,12 +1872,12 @@ fn classifies_common_git_failures() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `CARGO_TARGET_DIR=/Users/yimiliya/github/mySmartGit/apps/desktop/target cargo test --manifest-path apps/desktop/Cargo.toml error:: --quiet`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现 error.rs**
+- [x] **Step 3: 实现 error.rs**
 
 ```rust
 use std::collections::BTreeMap;
@@ -1911,11 +1913,11 @@ pub fn classify(message: &str) -> &'static str {
 
 `invoke` 错误类型统一为 `CommandError`，旧 `map_err(|e| e.to_string())` 改为 `map_err(|e| CommandError::new("git.fetch.failed").detail(e.to_string()))` 等命令级默认 code。`impl From<CommandError> for String` 不必提供；前端包装器兼容字符串。
 
-- [ ] **Step 4: 字典与校验**
+- [x] **Step 4: 字典与校验**
 
 在 `errors.ts` 两语字典加入 `errors.repository.notGit`、`errors.git.push.nonFastForward`、`errors.git.conflict`、`errors.git.auth.failed`、`errors.git.network`、`errors.git.branch.exists`、`errors.git.worktree.dirty`、`errors.git.lfs.missing`、`errors.git.unknown`、`errors.desktopOnly`。运行 `pnpm check:error-codes` 必须通过。
 
-- [ ] **Step 5: 验证并提交**
+- [x] **Step 5: 验证并提交**
 
 Run: `CARGO_TARGET_DIR=/Users/yimiliya/github/mySmartGit/apps/desktop/target cargo test --manifest-path apps/desktop/Cargo.toml --quiet && pnpm check:error-codes && pnpm typecheck`
 Expected: PASS。
@@ -1938,7 +1940,7 @@ git commit -m "feat(errors): 后端返回结构化错误码与诊断详情"
 - Consumes: `errorPresentation(error, t)`
 - Produces: `ErrorNotice({ error, onDismiss })` 渲染本地化摘要 + 可展开“技术详情”
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```tsx
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -1951,11 +1953,11 @@ it('renders a localized summary and technical detail', () => {
 })
 ```
 
-- [ ] **Step 2: 实现与替换**
+- [x] **Step 2: 实现与替换**
 
 `ErrorNotice` 使用 `<details><summary>{t('errors.technicalDetail')}</summary><pre>{detail}</pre></details>`。把通知状态从 `string` 扩展为 `{ message: string; detail?: string }`（保留 string 兼容），所有 catch 用 `errorPresentation(reason, t)`，不再 `String(reason)`。
 
-- [ ] **Step 3: 验证并提交**
+- [x] **Step 3: 验证并提交**
 
 Run: `pnpm --filter @branchline/frontend exec vitest run src/components/ErrorNotice.test.tsx --reporter=dot && pnpm typecheck`
 Expected: PASS。
@@ -1976,11 +1978,11 @@ git commit -m "feat(errors): 通知展示本地化摘要与可展开技术详情
 - Create: `docs/shortcuts.md`
 - Modify: `apps/frontend/src/features/settings/ShortcutOverlay.tsx`（若存在独立组件则同步）
 
-- [ ] **Step 1: 更新文档**
+- [x] **Step 1: 更新文档**
 
 README 增加：中英文切换、偏好设置入口、原生菜单结构、高亮支持语言清单、错误详情说明。`docs/shortcuts.md` 列出 macOS/Windows 快捷键表（与菜单 accelerator 一致）。
 
-- [ ] **Step 2: 全量验证**
+- [x] **Step 2: 全量验证**
 
 ```bash
 pnpm check:i18n
@@ -1993,7 +1995,7 @@ pnpm build
 
 Expected: 全部通过；i18n baseline 0；错误码校验通过；前端测试全绿；Rust 测试 0 failed。
 
-- [ ] **Step 3: 打包**
+- [x] **Step 3: 打包**
 
 ```bash
 pnpm desktop:build
@@ -2001,11 +2003,11 @@ pnpm desktop:build
 
 Expected: 产出 DMG、`.app.tar.gz` 与 `.sig`。记录 DMG 体积，与 W5 产物对比，确认 `language-data` 增量在可接受范围。
 
-- [ ] **Step 4: 启动冒烟**
+- [x] **Step 4: 启动冒烟**
 
 打开打包后的 App：切换中英文、检查全部菜单 enabled/checked、打开仓库、Diff 换行/字号/布局、打开一个 Python 冲突文件确认高亮与块按钮文案。若无法自动操作，记录人工检查项并明确未验证部分。
 
-- [ ] **Step 5: 提交与合并**
+- [x] **Step 5: 提交与合并**
 
 ```bash
 git add README.md docs

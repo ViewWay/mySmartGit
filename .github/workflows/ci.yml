@@ -48,10 +48,13 @@ jobs:
         run: pnpm typecheck
 
       - name: Frontend tests
-        run: pnpm --filter @branchline/frontend exec vitest run --reporter=dot
+        run: pnpm test:frontend
 
       - name: Frontend build
         run: pnpm build
+
+      - name: Rust format
+        run: pnpm rust:fmt
 
       - name: Rust tests
         run: cargo test --manifest-path apps/desktop/Cargo.toml

@@ -6,7 +6,7 @@ export const review = {
   'review.anonymous': '匿名',
   'review.lineBadge': '第 {{line}} 行',
   'review.remotePublished': '已发布',
-  'review.remoteHint': '该线程已发布到远端，编辑请到托管平台；删除仅移除本地记录',
+  'review.remoteHint': '该线程已发布到远端：可直接回复（回帖发到托管平台），编辑与删除请到托管平台或仅移除本地记录',
   'review.replyPlaceholder': '回复…',
   'review.reply': '发送回复',
   'review.markResolved': '标记已解决',

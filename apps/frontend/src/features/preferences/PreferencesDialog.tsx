@@ -90,7 +90,13 @@ function GeneralPreferences() {
 
 function BehaviourPreferences({ autoFetch }: { autoFetch: AutoFetchSettings }) {
   const { t } = useI18n()
+  const preferences = usePreferences()
   return <div className="preferences-general">
+    <label className="preferences-toggle">
+      <span><strong>{t('preferences.openProjectsOnStartup')}</strong><small>{t('preferences.openProjectsOnStartupHint')}</small></span>
+      <input type="checkbox" checked={preferences.openProjectsOnStartup} onChange={(event) => setPreference('openProjectsOnStartup', event.target.checked)}/>
+      <span className="toggle-track" aria-hidden="true"><span/></span>
+    </label>
     <label className="preferences-toggle">
       <span><strong>{t('shell.autoFetchEnable')}</strong><small>{t('shell.autoFetchEnableHint')}</small></span>
       <input type="checkbox" checked={autoFetch.enabled} onChange={(event) => autoFetch.setEnabled(event.target.checked)}/>

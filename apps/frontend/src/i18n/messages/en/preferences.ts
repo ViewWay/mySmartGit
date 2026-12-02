@@ -10,6 +10,8 @@ export const preferences = {
   'preferences.diffLayout': 'Diff layout',
   'preferences.wordWrap': 'Word wrap',
   'preferences.showTreeTab': 'Show file-tree tab',
+  'preferences.openProjectsOnStartup': 'Open the Projects page on startup',
+  'preferences.openProjectsOnStartupHint': 'Browse recent, folder and pinned repositories first; turn off to reopen the last repository directly',
   'preferences.showWhitespace': 'Show whitespace',
   'preferences.diffFontSize': 'Diff font size',
   'preferences.languageHint': 'Branchline menus and interface text switch immediately',

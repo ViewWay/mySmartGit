@@ -10,13 +10,15 @@ export interface Preferences {
   showWhitespace: boolean
   /** 提交详情是否显示「文件树」tab；关闭后详情固定为差异文件视图。 */
   showTreeTab: boolean
+  /** 启动时先进入项目页；关闭后直接恢复上次打开的仓库。 */
+  openProjectsOnStartup: boolean
   diffFontSize: number
 }
 
 const STORAGE_KEY = 'branchline.preferences.v1'
 const MIN_FONT_SIZE = 9
 const MAX_FONT_SIZE = 24
-const DEFAULTS: Preferences = { theme: 'system', diffLayout: 'unified', wordWrap: false, showWhitespace: false, showTreeTab: true, diffFontSize: 12 }
+const DEFAULTS: Preferences = { theme: 'system', diffLayout: 'unified', wordWrap: false, showWhitespace: false, showTreeTab: true, openProjectsOnStartup: true, diffFontSize: 12 }
 const listeners = new Set<() => void>()
 let current = read()
 
@@ -55,6 +57,7 @@ function normalize(value: Partial<Preferences>): Preferences {
     wordWrap: value.wordWrap === true,
     showWhitespace: value.showWhitespace === true,
     showTreeTab: value.showTreeTab !== false,
+    openProjectsOnStartup: value.openProjectsOnStartup !== false,
     diffFontSize: Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value.diffFontSize ?? DEFAULTS.diffFontSize))),
   }
 }

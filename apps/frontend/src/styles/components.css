@@ -191,7 +191,7 @@
 
 .global-search input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; }
 
-.global-search input::placeholder { color: #5d6b74; }
+.global-search input::placeholder { color: var(--text-tertiary); }
 
 .global-search:has(input:disabled) { opacity: .55; }
 
@@ -370,11 +370,11 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 
 .hash-grid span { color: var(--faint); font-size: 7.5px; }
 
-.hash-grid button { min-width: 0; padding: 0; display: flex; align-items: center; gap: 4px; border: 0; color: #9cb0b8; background: transparent; cursor: pointer; }
+.hash-grid button { min-width: 0; padding: 0; display: flex; align-items: center; gap: 4px; border: 0; color: var(--text-secondary); background: transparent; cursor: pointer; }
 
 .hash-grid code { overflow: hidden; font: 8px var(--font-code); text-overflow: ellipsis; white-space: nowrap; }
 
-.hash-grid strong { color: #9cb0b8; font-size: 10px; font-weight: 500; white-space: nowrap; }
+.hash-grid strong { color: var(--text-secondary); font-size: 10px; font-weight: 500; white-space: nowrap; }
 
 .column-config-menu { position: absolute; top: 30px; right: 4px; min-width: 130px; padding: 7px; display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); box-shadow: 0 12px 28px rgba(0,0,0,.3); z-index: 8; }
 
@@ -390,7 +390,7 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 
 .filter-check-hidden { opacity: 0; }
 
-.column-config-menu > button:hover, .column-config-menu > button.active { color: #1677ff; background: var(--accent-dim); }
+.column-config-menu > button:hover, .column-config-menu > button.active { color: var(--accent); background: var(--accent-dim); }
 
 .segmented { padding: 2px; display: flex; flex: 0 0 auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-base); }
 
@@ -878,7 +878,7 @@ kbd { padding: 2px 5px; border: 1px solid var(--kbd-border); border-radius: 4px;
 
 *::-webkit-scrollbar-track { background: transparent; }
 
-*::-webkit-scrollbar-thumb { min-height: 24px; border: 3px solid transparent; border-radius: 10px; background: #667788; background-clip: content-box; }
+*::-webkit-scrollbar-thumb { min-height: 24px; border: 3px solid transparent; border-radius: 10px; background: var(--border-strong); background-clip: content-box; }
 
 *::-webkit-scrollbar-thumb:hover { background: #8fa1b3; background-clip: content-box; }
 

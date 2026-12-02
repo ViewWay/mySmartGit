@@ -1528,16 +1528,31 @@ fn github_publish_remote_id(value: &Value) -> (String, Option<String>) {
     )
 }
 
-/// 解析 GitLab discussion 响应：取首条 note 的 id 与链接。
+/// JSON id 统一成字符串：数字直接转，字符串去引号（GitLab discussion id 为字符串）。
+fn json_id_string(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    }
+}
+
+/// 解析单条 GitLab note 响应（回帖接口）：取 note 自身 id 与链接。
+fn gitlab_note_remote_id(note: &Value) -> (String, Option<String>) {
+    (
+        json_id_string(note.get("id")),
+        string_at(note, "/html_url").map(str::to_string),
+    )
+}
+
+/// 解析 GitLab 新建讨论响应：remote_id 存 discussion id（回帖接口按讨论 id 寻址），链接取首条 note。
 fn gitlab_publish_remote_id(value: &Value) -> (String, Option<String>) {
     let note = value
         .get("notes")
         .and_then(Value::as_array)
         .and_then(|notes| notes.first());
     (
-        note.and_then(|note| note.get("id"))
-            .map(|id| id.to_string())
-            .unwrap_or_default(),
+        json_id_string(value.get("id")),
         note.and_then(|note| string_at(note, "/html_url"))
             .map(str::to_string),
     )
@@ -1700,6 +1715,146 @@ fn publish_review_threads(
     Ok(results)
 }
 
+/// 单条回帖上限（按字符计），足以覆盖正常评审回复并挡住误粘贴的大段文本。
+pub const REVIEW_REPLY_MAX_CHARS: usize = 65_536;
+
+/// GitLab 列讨论接口单页上限。
+const GITLAB_DISCUSSIONS_PER_PAGE: usize = 100;
+
+/// 回帖结果：成功时带新建远端评论的 id 与链接，失败时带可直接展示的原因。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewReplyResult {
+    pub thread_id: String,
+    pub ok: bool,
+    pub remote_id: Option<String>,
+    pub web_url: Option<String>,
+    pub error: Option<String>,
+}
+
+/// 校验回帖正文：去首尾空白，非空且不超过上限。
+fn validated_reply_body(body: &str) -> Result<String, String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Err("回复内容不能为空".into());
+    }
+    if trimmed.chars().count() > REVIEW_REPLY_MAX_CHARS {
+        return Err(format!(
+            "回复内容过长（上限 {REVIEW_REPLY_MAX_CHARS} 字符）"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 在 GitLab discussions 列表里定位本地记录对应的讨论。
+/// 本地 remote_id 约定存 discussion id；早期版本可能存成首条 note id，两种都能匹配。
+fn gitlab_discussion_id_for_remote(discussions: &[Value], remote_id: &str) -> Option<String> {
+    discussions.iter().find_map(|discussion| {
+        let id = json_id_string(discussion.get("id"));
+        let first_note_id = discussion
+            .get("notes")
+            .and_then(Value::as_array)
+            .and_then(|notes| notes.first())
+            .and_then(|note| note.get("id"))
+            .map(|id| json_id_string(Some(id)))
+            .unwrap_or_default();
+        if !id.is_empty() && (id == remote_id || first_note_id == remote_id) {
+            Some(id)
+        } else {
+            None
+        }
+    })
+}
+
+/// 向已发布线程回帖：GitHub 用 REST 的 comment replies 接口（挂在同一 review thread 下）；
+/// GitLab 先按本地记录定位 discussion，再向其追加 note。
+fn post_review_reply(
+    repository: &HostingRepository,
+    token: &str,
+    remote: &ReviewThreadRemote,
+    body: &str,
+) -> Result<(String, Option<String>), String> {
+    let base = api_base(&repository.provider, &repository.host);
+    let payload = json!({ "body": body });
+    if repository.provider == PROVIDER_GITHUB {
+        let (owner, repo) = github_project(&repository.project_path)?;
+        let url = format!(
+            "{base}/repos/{owner}/{repo}/pulls/{}/comments/{}/replies",
+            remote.pull_number, remote.remote_id
+        );
+        let value = request_json("POST", &url, token, &repository.provider, Some(&payload))?;
+        Ok(github_publish_remote_id(&value))
+    } else {
+        let project_id = percent_encode(&repository.project_path);
+        let list_url = format!(
+            "{base}/projects/{project_id}/merge_requests/{}/discussions?per_page={GITLAB_DISCUSSIONS_PER_PAGE}",
+            remote.pull_number
+        );
+        let discussions = request_json("GET", &list_url, token, &repository.provider, None)?;
+        let Some(discussions) = discussions.as_array() else {
+            return Err("托管平台返回了无法解析的讨论列表".into());
+        };
+        let Some(discussion_id) = gitlab_discussion_id_for_remote(discussions, &remote.remote_id)
+        else {
+            return Err("远端讨论不存在或已被删除，无法回帖".into());
+        };
+        let url = format!(
+            "{base}/projects/{project_id}/merge_requests/{}/discussions/{discussion_id}/notes",
+            remote.pull_number
+        );
+        let value = request_json("POST", &url, token, &repository.provider, Some(&payload))?;
+        Ok(gitlab_note_remote_id(&value))
+    }
+}
+
+/// 已发布线程的远端回帖：任何失败都以 ok=false + error 返回，不抛给命令层。
+fn publish_review_reply(repository_path: &str, thread_id: &str, body: &str) -> ReviewReplyResult {
+    let failure = |error: String| ReviewReplyResult {
+        thread_id: thread_id.to_string(),
+        ok: false,
+        remote_id: None,
+        web_url: None,
+        error: Some(error),
+    };
+    let body = match validated_reply_body(body) {
+        Ok(body) => body,
+        Err(error) => return failure(error),
+    };
+    let context = match hosting_context(repository_path) {
+        Ok(context) => context,
+        Err(error) => return failure(error),
+    };
+    let threads = crate::git_review::load_all_threads(repository_path)
+        .map_err(|error| failure(format!("读取本地评审线程失败：{error}")))
+        .ok();
+    let Some(thread) = threads
+        .as_deref()
+        .and_then(|threads| threads.iter().find(|thread| thread.id == thread_id))
+    else {
+        return failure("本地不存在该评论线程".into());
+    };
+    let Some(remote) = thread.remote.as_ref() else {
+        return failure("该线程尚未发布到远端，无法回帖".into());
+    };
+    if remote.provider != context.repository.provider {
+        return failure(format!(
+            "本地记录的平台（{}）与当前仓库平台（{}）不一致，无法回帖",
+            provider_label(&remote.provider),
+            provider_label(&context.repository.provider)
+        ));
+    }
+    match post_review_reply(&context.repository, &context.token, remote, &body) {
+        Ok((remote_id, web_url)) => ReviewReplyResult {
+            thread_id: thread_id.to_string(),
+            ok: true,
+            remote_id: Some(remote_id),
+            web_url,
+            error: None,
+        },
+        Err(error) => failure(error),
+    }
+}
+
 fn hosting_context(repository_path: &str) -> Result<HostingContext, String> {
     let settings = load_settings()?;
     let repository = detect_repository(&settings, repository_path)?;
@@ -1828,6 +1983,20 @@ pub async fn publish_hosting_review(
     })
     .await
     .map_err(|error| task_error("发布评审评论", error))?
+}
+
+#[tauri::command]
+pub async fn publish_hosting_review_reply(
+    repository_path: String,
+    thread_id: String,
+    body: String,
+) -> Result<ReviewReplyResult, String> {
+    // 业务失败已折进 ReviewReplyResult.error；这里只剩线程池 JoinError 需要 Err。
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        publish_review_reply(&repository_path, &thread_id, &body)
+    })
+    .await
+    .map_err(|error| task_error("发布评审回帖", error))?)
 }
 
 /// B4 映射单测：GitHub / GitLab 评论 fixture（合成样例，非生产数据）。
@@ -1960,6 +2129,41 @@ mod review_comment_tests {
     }
 
     #[test]
+    fn reply_body_is_trimmed_and_bounded() {
+        assert_eq!(validated_reply_body("  ok  ").as_deref(), Ok("ok"));
+        assert!(validated_reply_body("   ")
+            .unwrap_err()
+            .contains("不能为空"));
+        let long = "x".repeat(REVIEW_REPLY_MAX_CHARS + 1);
+        assert!(validated_reply_body(&long).unwrap_err().contains("过长"));
+        let limit = "y".repeat(REVIEW_REPLY_MAX_CHARS);
+        assert_eq!(
+            validated_reply_body(&limit)
+                .as_deref()
+                .map(|_| REVIEW_REPLY_MAX_CHARS),
+            Ok(REVIEW_REPLY_MAX_CHARS)
+        );
+    }
+
+    #[test]
+    fn gitlab_discussion_id_matches_discussion_or_first_note_id() {
+        let discussions = vec![
+            json!({"id": "aaa", "notes": [{"id": 1}]}),
+            json!({"id": "bbb", "notes": [{"id": 2}]}),
+        ];
+        assert_eq!(
+            gitlab_discussion_id_for_remote(&discussions, "bbb").as_deref(),
+            Some("bbb")
+        );
+        assert_eq!(
+            gitlab_discussion_id_for_remote(&discussions, "2").as_deref(),
+            Some("bbb")
+        );
+        assert_eq!(gitlab_discussion_id_for_remote(&discussions, "zzz"), None);
+        assert_eq!(gitlab_discussion_id_for_remote(&[], "bbb"), None);
+    }
+
+    #[test]
     fn publish_remote_id_parsers_read_platform_shapes() {
         let github = json!({"id": 777, "html_url": "https://github.com/x/y/pull/1#c777"});
         let (id, url) = github_publish_remote_id(&github);
@@ -1970,7 +2174,14 @@ mod review_comment_tests {
             {"id": 42, "html_url": "https://gitlab.com/x/y/-/merge_requests/1#note_42"}
         ]});
         let (id, url) = gitlab_publish_remote_id(&gitlab);
-        assert_eq!(id, "42");
+        // remote_id 存 discussion id（回帖按讨论寻址），链接取首条 note。
+        assert_eq!(id, "disc-9");
+        let (note_id, note_url) = gitlab_note_remote_id(&gitlab["notes"][0]);
+        assert_eq!(note_id, "42");
+        assert_eq!(
+            note_url.as_deref(),
+            Some("https://gitlab.com/x/y/-/merge_requests/1#note_42")
+        );
         assert_eq!(
             url.as_deref(),
             Some("https://gitlab.com/x/y/-/merge_requests/1#note_42")

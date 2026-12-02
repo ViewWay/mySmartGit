@@ -10,6 +10,8 @@ export const preferences = {
   'preferences.diffLayout': 'Diff 布局',
   'preferences.wordWrap': '自动换行',
   'preferences.showTreeTab': '显示「文件树」标签页',
+  'preferences.openProjectsOnStartup': '启动时打开项目页',
+  'preferences.openProjectsOnStartupHint': '先浏览最近、文件夹和置顶的仓库；关闭后直接恢复上次打开的仓库',
   'preferences.showWhitespace': '显示空白差异',
   'preferences.diffFontSize': 'Diff 字号',
   'preferences.languageHint': 'Branchline 菜单与界面文案会立即切换',

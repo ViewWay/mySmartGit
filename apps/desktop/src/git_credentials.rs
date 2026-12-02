@@ -89,7 +89,11 @@ fn home_root() -> Option<PathBuf> {
 }
 
 fn runtime_config_path() -> Option<PathBuf> {
-    home_root().map(|home| home.join(".config").join("branchline").join("git-runtime.json"))
+    home_root().map(|home| {
+        home.join(".config")
+            .join("branchline")
+            .join("git-runtime.json")
+    })
 }
 
 fn read_runtime_config() -> GitRuntimeConfig {
@@ -103,12 +107,14 @@ fn read_runtime_config() -> GitRuntimeConfig {
 }
 
 fn write_runtime_config(config: &GitRuntimeConfig) -> Result<(), String> {
-    let path = runtime_config_path().ok_or_else(|| "无法确定用户主目录，不能保存 Git 运行时配置".to_string())?;
+    let path = runtime_config_path()
+        .ok_or_else(|| "无法确定用户主目录，不能保存 Git 运行时配置".to_string())?;
     match &config.custom_git_dir {
         None => {
             // None 即清除：删掉配置文件，让后续读取自然降级为「未配置」。
             if path.exists() {
-                fs::remove_file(&path).map_err(|error| format!("清除自定义 Git 配置失败：{error}"))?;
+                fs::remove_file(&path)
+                    .map_err(|error| format!("清除自定义 Git 配置失败：{error}"))?;
             }
             Ok(())
         }
@@ -125,7 +131,11 @@ fn write_runtime_config(config: &GitRuntimeConfig) -> Result<(), String> {
 }
 
 /// 以参数数组启动进程（绝不经过 shell），stdin 固定为 null，避免任何交互式提问挂住。
-fn run_command(program: &Path, args: &[OsString], working_directory: Option<&Path>) -> Result<std::process::Output, String> {
+fn run_command(
+    program: &Path,
+    args: &[OsString],
+    working_directory: Option<&Path>,
+) -> Result<std::process::Output, String> {
     let mut command = Command::new(program);
     if let Some(directory) = working_directory {
         command.arg("-C").arg(directory);
@@ -289,7 +299,11 @@ fn effective_git_binary() -> PathBuf {
 
 fn prepend_path(current: &OsStr, directory: &Path) -> OsString {
     let entries: Vec<PathBuf> = std::env::split_paths(current).collect();
-    if entries.first().map(|entry| entry == directory).unwrap_or(false) {
+    if entries
+        .first()
+        .map(|entry| entry == directory)
+        .unwrap_or(false)
+    {
         return current.to_os_string();
     }
     let mut updated = Vec::with_capacity(entries.len() + 1);
@@ -462,8 +476,8 @@ fn ssh_dir(create: bool) -> Result<PathBuf, String> {
         let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
     }
     let canonical_home = fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
-    let canonical_dir = fs::canonicalize(&directory)
-        .map_err(|error| format!("无法解析 SSH 目录：{error}"))?;
+    let canonical_dir =
+        fs::canonicalize(&directory).map_err(|error| format!("无法解析 SSH 目录：{error}"))?;
     if !canonical_dir.starts_with(&canonical_home) {
         return Err("SSH 目录不在用户主目录内，已拒绝操作".to_string());
     }
@@ -583,7 +597,12 @@ fn key_material(directory: &Path, base: &str) -> Option<PathBuf> {
 }
 
 /// 组装单个密钥对的信息；所有外部探测失败都只影响对应字段。
-fn describe_key(directory: &Path, base: &str, has_private: bool, has_public: bool) -> Option<SshKeyInfo> {
+fn describe_key(
+    directory: &Path,
+    base: &str,
+    has_private: bool,
+    has_public: bool,
+) -> Option<SshKeyInfo> {
     let material = key_material(directory, base)?;
     let mut key_type = String::new();
     let mut bits = None;
@@ -616,7 +635,9 @@ fn describe_key(directory: &Path, base: &str, has_private: bool, has_public: boo
     let public_path = directory.join(format!("{base}.pub"));
     if regular_file(&public_path) {
         if let Ok(raw) = fs::read(&public_path) {
-            if let Some((parsed_type, parsed_bits, parsed_comment)) = parse_public_key_text(&describe(&raw)) {
+            if let Some((parsed_type, parsed_bits, parsed_comment)) =
+                parse_public_key_text(&describe(&raw))
+            {
                 if key_type.is_empty() {
                     key_type = parsed_type;
                 }
@@ -661,7 +682,8 @@ pub fn list_ssh_keys() -> Vec<SshKeyInfo> {
         return Vec::new();
     };
     // BTreeMap 天然按 base 名排序，输出稳定。
-    let mut pairs: std::collections::BTreeMap<String, (bool, bool)> = std::collections::BTreeMap::new();
+    let mut pairs: std::collections::BTreeMap<String, (bool, bool)> =
+        std::collections::BTreeMap::new();
     for entry in entries.flatten() {
         let file_name = entry.file_name();
         let Some(file_name) = file_name.to_str() else {
@@ -697,7 +719,9 @@ pub fn list_ssh_keys() -> Vec<SshKeyInfo> {
 
     let mut keys: Vec<SshKeyInfo> = pairs
         .into_iter()
-        .filter_map(|(base, (has_private, has_public))| describe_key(&directory, &base, has_private, has_public))
+        .filter_map(|(base, (has_private, has_public))| {
+            describe_key(&directory, &base, has_private, has_public)
+        })
         .collect();
     keys.truncate(MAX_SSH_KEYS);
     keys
@@ -942,7 +966,10 @@ pub(crate) fn validate_credential_helper(raw: &str) -> Result<String, String> {
         return Ok(normalized);
     }
     if let Some(timeout) = normalized.strip_prefix("cache --timeout=") {
-        if !timeout.is_empty() && timeout.len() <= 5 && timeout.chars().all(|character| character.is_ascii_digit()) {
+        if !timeout.is_empty()
+            && timeout.len() <= 5
+            && timeout.chars().all(|character| character.is_ascii_digit())
+        {
             return Ok(normalized);
         }
     }
@@ -971,12 +998,20 @@ fn git_config_args(scope: &str, repository: Option<&Path>, args: &[&str]) -> Vec
         }
     }
     output.push(OsString::from("config"));
-    output.push(OsString::from(if scope == "local" { "--local" } else { "--global" }));
+    output.push(OsString::from(if scope == "local" {
+        "--local"
+    } else {
+        "--global"
+    }));
     output.extend(args.iter().map(OsString::from));
     output
 }
 
-fn git_config_run(scope: &str, repository: Option<&Path>, args: &[&str]) -> Result<std::process::Output, String> {
+fn git_config_run(
+    scope: &str,
+    repository: Option<&Path>,
+    args: &[&str],
+) -> Result<std::process::Output, String> {
     let binary = effective_git_binary();
     run_command(&binary, &git_config_args(scope, repository, args), None)
 }
@@ -989,8 +1024,16 @@ fn credential_helpers(repository_path: Option<&str>) -> Vec<String> {
         },
         None => None,
     };
-    let scope = if repository.is_some() { "local" } else { "global" };
-    let Ok(output) = git_config_run(scope, repository.as_deref(), &["--get-all", "credential.helper"]) else {
+    let scope = if repository.is_some() {
+        "local"
+    } else {
+        "global"
+    };
+    let Ok(output) = git_config_run(
+        scope,
+        repository.as_deref(),
+        &["--get-all", "credential.helper"],
+    ) else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -1032,15 +1075,28 @@ pub fn set_credential_helper(
     };
 
     // 忽略 unset 的退出码：键不存在时 Git 返回非零，但语义上已经达到「没有配置」。
-    let _ = git_config_run(&scope, repository.as_deref(), &["--unset-all", "credential.helper"]);
+    let _ = git_config_run(
+        &scope,
+        repository.as_deref(),
+        &["--unset-all", "credential.helper"],
+    );
     if !helper.is_empty() {
-        let output = git_config_run(&scope, repository.as_deref(), &["--add", "credential.helper", &helper])?;
+        let output = git_config_run(
+            &scope,
+            repository.as_deref(),
+            &["--add", "credential.helper", &helper],
+        )?;
         if !output.status.success() {
             return Err(command_error(&effective_git_binary(), &output));
         }
     }
 
-    let configured_helpers = credential_helpers(repository.as_deref().map(|path| path.to_string_lossy()).as_deref());
+    let configured_helpers = credential_helpers(
+        repository
+            .as_deref()
+            .map(|path| path.to_string_lossy())
+            .as_deref(),
+    );
     let notice = if helper.is_empty() {
         Some(format!("已清除 {scope} 作用域的 credential.helper 配置。"))
     } else {
@@ -1109,7 +1165,10 @@ pub mod api {
     }
 
     #[tauri::command]
-    pub async fn delete_ssh_key(file_name: String, also_public: bool) -> Result<Vec<String>, String> {
+    pub async fn delete_ssh_key(
+        file_name: String,
+        also_public: bool,
+    ) -> Result<Vec<String>, String> {
         tauri::async_runtime::spawn_blocking(move || super::delete_ssh_key(&file_name, also_public))
             .await
             .map_err(|error| command_error("删除 SSH 密钥", error))?
@@ -1129,7 +1188,9 @@ pub mod api {
     }
 
     #[tauri::command]
-    pub async fn get_credential_helpers(repository_path: Option<String>) -> Result<Vec<String>, String> {
+    pub async fn get_credential_helpers(
+        repository_path: Option<String>,
+    ) -> Result<Vec<String>, String> {
         tauri::async_runtime::spawn_blocking(move || {
             Ok(super::get_credential_helpers(repository_path.as_deref()))
         })
@@ -1205,10 +1266,25 @@ mod tests {
     fn validates_generated_key_file_names() {
         let _guard = isolated();
         for valid in ["id_ed25519", "work-key.v2", "A1", "my_key_2026"] {
-            assert!(validate_generated_file_name(valid).is_ok(), "{valid} 应合法");
+            assert!(
+                validate_generated_file_name(valid).is_ok(),
+                "{valid} 应合法"
+            );
         }
-        for invalid in ["", "-key", "a/b", "..", ".", "ключ", "has space", "a".repeat(65).as_str()] {
-            assert!(validate_generated_file_name(invalid).is_err(), "{invalid:?} 应被拒绝");
+        for invalid in [
+            "",
+            "-key",
+            "a/b",
+            "..",
+            ".",
+            "ключ",
+            "has space",
+            "a".repeat(65).as_str(),
+        ] {
+            assert!(
+                validate_generated_file_name(invalid).is_err(),
+                "{invalid:?} 应被拒绝"
+            );
         }
     }
 
@@ -1231,7 +1307,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(ssh_path(name)).expect("private key").permissions().mode() & 0o777;
+            let mode = fs::metadata(ssh_path(name))
+                .expect("private key")
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600, "私钥权限必须是 600");
         }
 
@@ -1240,12 +1320,16 @@ mod tests {
         assert!(public.contains("branchline test"));
 
         let listed = list_ssh_keys();
-        let row = listed.iter().find(|key| key.file_name == name).expect("key listed");
+        let row = listed
+            .iter()
+            .find(|key| key.file_name == name)
+            .expect("key listed");
         assert_eq!(row.fingerprint, info.fingerprint);
         assert!(row.has_private && row.has_public);
 
         // 不带 .pub 后缀的公钥文件也应按内容识别并可读取。
-        fs::copy(ssh_path(&format!("{name}.pub")), ssh_path("plain_public")).expect("copy public key");
+        fs::copy(ssh_path(&format!("{name}.pub")), ssh_path("plain_public"))
+            .expect("copy public key");
         let plain = read_ssh_public_key("plain_public").expect("read extensionless public key");
         assert_eq!(plain.trim(), public.trim());
         assert!(list_ssh_keys()
@@ -1255,7 +1339,10 @@ mod tests {
         // 已存在且未开启覆盖：必须拒绝。
         assert!(generate_ssh_key(name, "ed25519", None, None, false).is_err());
         let replaced = generate_ssh_key(name, "ed25519", None, None, true).expect("overwrite key");
-        assert_ne!(replaced.fingerprint, info.fingerprint, "覆盖后应是全新的密钥");
+        assert_ne!(
+            replaced.fingerprint, info.fingerprint,
+            "覆盖后应是全新的密钥"
+        );
     }
 
     #[test]
@@ -1285,7 +1372,8 @@ mod tests {
         {
             let outside = home().join("outside.txt");
             fs::write(&outside, "outside").expect("write outside file");
-            std::os::unix::fs::symlink(&outside, directory.join("linked-key")).expect("create symlink");
+            std::os::unix::fs::symlink(&outside, directory.join("linked-key"))
+                .expect("create symlink");
             let error = delete_ssh_key("linked-key", false).expect_err("符号链接必须拒绝");
             assert!(error.contains("符号链接"), "{error}");
             assert!(outside.exists(), "链接目标不能被删除");
@@ -1293,7 +1381,10 @@ mod tests {
         }
 
         let removed = delete_ssh_key("id_to_delete", true).expect("delete pair");
-        assert_eq!(removed, vec!["id_to_delete".to_string(), "id_to_delete.pub".to_string()]);
+        assert_eq!(
+            removed,
+            vec!["id_to_delete".to_string(), "id_to_delete.pub".to_string()]
+        );
         assert!(!ssh_path("id_to_delete").exists());
         assert!(!ssh_path("id_to_delete.pub").exists());
     }
@@ -1311,8 +1402,10 @@ mod tests {
         let _guard = isolated();
         let fake = home().join("fake-git");
         fs::create_dir_all(&fake).expect("create fake git dir");
-        fs::write(fake.join("git"), "#!/bin/sh\necho 'git version 9.9.9'\n").expect("write fake git");
-        fs::set_permissions(fake.join("git"), fs::Permissions::from_mode(0o755)).expect("chmod fake git");
+        fs::write(fake.join("git"), "#!/bin/sh\necho 'git version 9.9.9'\n")
+            .expect("write fake git");
+        fs::set_permissions(fake.join("git"), fs::Permissions::from_mode(0o755))
+            .expect("chmod fake git");
 
         let missing = home().join("missing-git");
         fs::create_dir_all(&missing).expect("create empty dir");
@@ -1322,7 +1415,10 @@ mod tests {
         let saved = set_custom_git_dir(Some(fake.to_string_lossy().as_ref()))
             .expect("save custom git dir")
             .expect("stored path");
-        assert_eq!(PathBuf::from(&saved), fs::canonicalize(&fake).expect("canonical fake"));
+        assert_eq!(
+            PathBuf::from(&saved),
+            fs::canonicalize(&fake).expect("canonical fake")
+        );
         let info = git_runtime_info();
         assert_eq!(info.custom_git_dir.as_deref(), Some(saved.as_str()));
         assert_eq!(info.git_version.as_deref(), Some("git version 9.9.9"));
@@ -1353,8 +1449,20 @@ mod tests {
     #[test]
     fn credential_helper_allowlist_rejects_shell_payloads() {
         let _guard = isolated();
-        for allowed in ["", "osxkeychain", "manager", "manager-core", "libsecret", "wincred", "store", "cache"] {
-            assert_eq!(validate_credential_helper(allowed).expect("allowed helper"), allowed);
+        for allowed in [
+            "",
+            "osxkeychain",
+            "manager",
+            "manager-core",
+            "libsecret",
+            "wincred",
+            "store",
+            "cache",
+        ] {
+            assert_eq!(
+                validate_credential_helper(allowed).expect("allowed helper"),
+                allowed
+            );
         }
         assert_eq!(
             validate_credential_helper("  cache   --timeout=3600 ").expect("cache with timeout"),
@@ -1371,7 +1479,10 @@ mod tests {
             " helper",
             "unknown",
         ] {
-            assert!(validate_credential_helper(rejected).is_err(), "{rejected:?} 应被拒绝");
+            assert!(
+                validate_credential_helper(rejected).is_err(),
+                "{rejected:?} 应被拒绝"
+            );
         }
     }
 
@@ -1381,26 +1492,52 @@ mod tests {
         let repository = scratch_repository("credential-helper");
         let repository_path = repository.to_string_lossy().to_string();
 
-        let report = set_credential_helper("local", Some(&repository_path), "store").expect("set local store");
+        let report = set_credential_helper("local", Some(&repository_path), "store")
+            .expect("set local store");
         assert_eq!(report.configured_helpers, vec!["store".to_string()]);
-        assert!(report.notice.as_deref().unwrap_or("").contains("明文"), "{:?}", report.notice);
-        assert_eq!(get_credential_helpers(Some(&repository_path)), vec!["store".to_string()]);
-        assert!(get_credential_helpers(None).is_empty(), "local 配置不应出现在 global");
+        assert!(
+            report.notice.as_deref().unwrap_or("").contains("明文"),
+            "{:?}",
+            report.notice
+        );
+        assert_eq!(
+            get_credential_helpers(Some(&repository_path)),
+            vec!["store".to_string()]
+        );
+        assert!(
+            get_credential_helpers(None).is_empty(),
+            "local 配置不应出现在 global"
+        );
 
         assert!(set_credential_helper("local", None, "cache").is_err());
         assert!(set_credential_helper("weird", Some(&repository_path), "cache").is_err());
         assert!(set_credential_helper("local", Some(&repository_path), "store; rm").is_err());
-        assert_eq!(get_credential_helpers(Some(&repository_path)), vec!["store".to_string()]);
+        assert_eq!(
+            get_credential_helpers(Some(&repository_path)),
+            vec!["store".to_string()]
+        );
 
-        let global = set_credential_helper("global", None, "cache --timeout=300").expect("set global cache");
-        assert_eq!(global.configured_helpers, vec!["cache --timeout=300".to_string()]);
-        assert!(global.notice.as_deref().unwrap_or("").contains("内存"), "{:?}", global.notice);
-        assert_eq!(get_credential_helpers(None), vec!["cache --timeout=300".to_string()]);
+        let global =
+            set_credential_helper("global", None, "cache --timeout=300").expect("set global cache");
+        assert_eq!(
+            global.configured_helpers,
+            vec!["cache --timeout=300".to_string()]
+        );
+        assert!(
+            global.notice.as_deref().unwrap_or("").contains("内存"),
+            "{:?}",
+            global.notice
+        );
+        assert_eq!(
+            get_credential_helpers(None),
+            vec!["cache --timeout=300".to_string()]
+        );
 
         let reset = set_credential_helper("global", None, "").expect("reset global");
         assert!(reset.configured_helpers.is_empty());
         assert!(get_credential_helpers(None).is_empty());
-        let reset_local = set_credential_helper("local", Some(&repository_path), "").expect("reset local");
+        let reset_local =
+            set_credential_helper("local", Some(&repository_path), "").expect("reset local");
         assert!(reset_local.configured_helpers.is_empty());
 
         let _ = fs::remove_dir_all(&repository);
@@ -1410,7 +1547,11 @@ mod tests {
     fn runtime_info_degrades_without_panicking() {
         let _guard = isolated();
         let info = git_runtime_info();
-        assert!(info.git_version.as_deref().unwrap_or("").starts_with("git version"));
+        assert!(info
+            .git_version
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("git version"));
         assert!(info.git_path.is_some());
         assert!(info.custom_git_dir.is_none());
         // SSH / LFS / agent 是否存在取决于机器，只验证调用不 panic 且列表有界。

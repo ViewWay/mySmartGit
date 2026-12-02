@@ -121,6 +121,58 @@ describe('createReviewController', () => {
     expect(controller.getState().threads[0].comments.map((comment) => comment.body)).toEqual(['note', 'ok'])
   })
 
+  it('reply 对远端线程先走远端回帖，成功后本地落盘', async () => {
+    const backend = memoryBackend({ list: [thread('t1', { remote: { provider: 'github', pullNumber: 1, remoteId: '777', webUrl: 'https://x/y#777' } })] })
+    const publishCalls: Array<[string, string]> = []
+    const controller = createReviewController({
+      backend: { ...backend, async publishReply(_path, id, body) { publishCalls.push([id, body]); return { threadId: id, ok: true, remoteId: '888', webUrl: null, error: null } } },
+      now: () => '2026-11-07T01:00:00Z',
+    })
+    controller.load('/repo')
+    await settle()
+
+    controller.reply('t1', 'remote ok', 'me')
+    await settle()
+
+    expect(publishCalls).toEqual([['t1', 'remote ok']])
+    expect(controller.getState().error).toBeNull()
+    expect(controller.getState().threads[0].comments.map((comment) => comment.body)).toEqual(['note', 'remote ok'])
+    expect(backend.calls.some((call) => call.startsWith('upsert:'))).toBe(true)
+  })
+
+  it('reply 远端失败时整体回滚并保留 error，本地不落盘', async () => {
+    const backend = memoryBackend({ list: [thread('t1', { remote: { provider: 'github', pullNumber: 1, remoteId: '777', webUrl: 'https://x/y#777' } })] })
+    const controller = createReviewController({
+      backend: { ...backend, async publishReply() { return { threadId: 't1', ok: false, remoteId: null, webUrl: null, error: '远端讨论不存在' } } },
+      now: () => '2026-11-07T01:00:00Z',
+    })
+    controller.load('/repo')
+    await settle()
+
+    controller.reply('t1', 'lost', 'me')
+    await settle()
+
+    expect(controller.getState().threads[0].comments.map((comment) => comment.body)).toEqual(['note'])
+    expect(controller.getState().error).toBe('远端讨论不存在')
+    expect(backend.calls.some((call) => call.startsWith('upsert:'))).toBe(false)
+  })
+
+  it('reply 远端抛异常时回滚并展示原因', async () => {
+    const backend = memoryBackend({ list: [thread('t1', { remote: { provider: 'gitlab', pullNumber: 2, remoteId: 'disc-9', webUrl: null } })] })
+    const controller = createReviewController({
+      backend: { ...backend, async publishReply() { throw new Error('network down') } },
+      now: () => '2026-11-07T01:00:00Z',
+    })
+    controller.load('/repo')
+    await settle()
+
+    controller.reply('t1', 'lost', 'me')
+    await settle()
+
+    expect(controller.getState().threads[0].comments.map((comment) => comment.body)).toEqual(['note'])
+    expect(controller.getState().error).toBe('network down')
+  })
+
   it('setResolved 与 remove 走乐观路径', async () => {
     const backend = memoryBackend({ list: [thread('t1'), thread('t2')] })
     const controller = createReviewController({ backend })

@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 gix = "0.90.0"
 notify-debouncer-full = "0.7.0"
 portable-pty = "0.9.0"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
@@ -24,3 +25,6 @@ tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 
+[target.'cfg(windows)'.dependencies]
+# 电池供电探测：kernel32!GetSystemPowerStatus（Win32_System_Power 特性链自带 Win32_Foundation）。
+windows-sys = { version = "0.59", features = ["Win32_System_Power"] }

@@ -24,8 +24,10 @@ Web 模式无法访问本地文件系统，因此“打开本地仓库”会提�
 
 运行桌面版前请安装：
 
-- [Rust](https://rustup.rs/)（MSVC 工具链）
-- Visual Studio Build Tools 2022，并选择“使用 C++ 的桌面开发”和 Windows SDK
+- [Rust](https://rustup.rs/)（稳定版工具链）
+- Windows：Visual Studio Build Tools 2022（“使用 C++ 的桌面开发”+ Windows SDK）
+- macOS：Xcode Command Line Tools（`xcode-select --install`）
+- Linux：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`（与 CI 一致）
 
 然后运行：
 
@@ -34,7 +36,10 @@ pnpm install
 pnpm desktop:dev
 ```
 
-在左上角仓库切换器中选择“打开本地仓库”，即可选择现有 Git 仓库或 Worktree。
+桌面版启动后先进入「项目」页（可在偏好设置 → 行为里关闭，关闭后直接恢复上次打开的仓库）：
+左侧「最近 / 分组 / 文件夹 / 置顶仓库」切换来源，右上角可搜索、切换列表/网格视图、打开本地目录、克隆或新建仓库；
+列表行显示当前分支与领先/落后、改动文件数徽标，双击打开，右键菜单支持固定、加入分组、从列表移除等。
+主窗口左上角的仓库切换器仍可快速打开最近/置顶仓库，并进入 Worktree 与 Submodule。
 
 Web 生产构建：
 
@@ -51,19 +56,18 @@ pnpm desktop:build
 验证完整 workspace：
 
 ```bash
-pnpm typecheck
-pnpm test:git-client
-pnpm check:i18n
-pnpm check:error-codes
+pnpm test              # typecheck + 前端 vitest + git-client 测试 + check:i18n + check:error-codes
 pnpm rust:fmt
 pnpm rust:check
 cargo test --manifest-path apps/desktop/Cargo.toml
 ```
 
+前端测试单独运行：`pnpm test:frontend`；CI 执行同一组检查（含 `cargo fmt --check`）。
+
 ## 界面语言与偏好设置
 
 - 界面默认中文，可在偏好设置（⌘,）或侧栏底部按钮切换到英文；语言选择持久化到本地。
-- 偏好设置面板（⌘,）提供语言、主题（浅色 / 深色 / 跟随系统，默认跟随系统）、Diff 布局、自动换行、显示空白差异与 Diff 字号设置。
+- 偏好设置面板（⌘,）提供语言、主题（浅色 / 深色 / 跟随系统，默认跟随系统）、Diff 布局、自动换行、显示空白差异与 Diff 字号设置；「行为」页可设置启动时是否先进入项目页以及自动 Fetch 间隔。
 - 全部界面文案（含原生菜单、通知、确认框、错误摘要）均由 `apps/frontend/src/i18n/messages` 的 zh/en 字典提供；`pnpm check:i18n` 保证界面不再出现未迁移的硬编码中文。
 - 后端错误统一走结构化 `CommandError`（code + params + detail）：前端显示本地化摘要，git 原始 stderr 折叠在"技术详情"中，不参与翻译。
 
@@ -81,12 +85,12 @@ cargo test --manifest-path apps/desktop/Cargo.toml
 
 ## 界面布局
 
-主界面采用「活动栏 + 动作工具栏 + 详情 tabs」布局：
+主界面采用「侧栏 + 标题栏胶囊 + 行式提交列表 + 右侧检查器」布局（Nimble 风格重设计，深色内容区 #1e1e1e、强调色 #005dff）：
 
-- 左侧 46px 图标活动栏：提交图谱、暂存与提交、文件树、深度搜索、恢复与定位、Diff 比较、合并队列，操作进行中显示徽标；工具弹层聚合远程管理、Git LFS、Gitflow、SSH 与凭据、托管平台、内置终端；仓库管理置底。
-- 顶部动作工具栏：获取 / 拉取（显示落后数）/ 推送（显示领先数）/ 贮藏 / 新建分支，全局搜索居中。
-- 侧栏分组：本地分支前缀树 + 仓库结构树（Worktree / Submodule）+ 可折叠的贮藏组与标签组，折叠状态持久化。
-- 详情区提供「差异文件 / 文件树」两个 tabs，文件树以紧凑布局浏览所选提交版本的完整文件。
+- 左侧 232px 侧栏：本地/远程/Worktree 分支前缀树（带领先/落后徽标）、仓库结构（Worktree / Submodule）、可折叠的贮藏组与标签组（折叠状态持久化）、底部「工具」入口（远程管理、Git LFS、Gitflow、SSH 与凭据、托管平台、内置终端、合并队列、深度搜索、恢复与定位等）。
+- 顶部标题栏：仓库快速切换器 + 父仓库/根仓库上下文芯片；右侧胶囊按钮承载全局搜索、拉取（显示落后数）、操作状态、新建分支 / 贮藏、选项菜单、获取 / 拉取 / 推送（显示领先数）。
+- 中间为 30px 行式提交列表（分支标签、作者、标题、时间、哈希），支持虚拟滚动与键盘上下导航。
+- 右侧检查器显示所选提交的元数据与「差异文件 / 文件树」，文件树以紧凑布局浏览所选提交版本的完整文件。
 
 ## 代码审查评论
 
@@ -105,7 +109,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml
 - 读取最近 500 条提交、完整提交信息、父级提交和提交/作者时间
 - 读取工作区变更和真实文本 Diff
 - 多仓库最近记录、Worktree 和 Submodule 快速切换
-- 仓库管理支持扫描文件夹批量添加本地 Git 仓库（自动跳过 node_modules、target 等重目录）
+- 项目页：最近 / 分组 / 文件夹（扫描子目录批量发现本地 Git 仓库，自动跳过 node_modules、target 等重目录）/ 置顶仓库，列表与网格视图、搜索、分支与领先/落后/改动数徽标、右键菜单
 - 真实 Fetch、Rust 侧定时自动 Fetch（覆盖全部已开仓库、失败退避、每仓库单飞）
 - 真实暂存、取消暂存、提交、Amend 和签名提交
 - gitlink 冲突本地优先解析命令
@@ -122,7 +126,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml
 - 撤销上次提交（修改保留在工作区）
 - 文件树彩色语言图标与 IDE 级只读预览（行号、折叠、缩进线、查找）
 - 行级审查评论：本地线程持久化，草稿发布与远端评论拉取（GitHub / GitLab）
-- 深度搜索：全量历史搜索、差异内容搜索与仓库内容替换
+- 深度搜索：全量历史搜索、差异内容搜索与仓库内容替换（正则替换支持 `$1` / `\1` 捕获组回填）
 - 恢复与定位：Reflog 找回提交、Bisect 定位问题、按模式 Reset
 - 整理历史：重排、合并、改写或删除近期提交
 - 任意两个提交/分支的 Diff 比较与合并队列
@@ -142,10 +146,10 @@ cargo test --manifest-path apps/desktop/Cargo.toml
 2. 提交层 ✅：流式解析提交、拓扑和 refs（`HistoryStream` 分页 + 前端 `historyDepth` 状态机与虚拟滚动）；提交图谱 revwalk 与 refs 枚举已迁 gix（输出与 CLI 逐项对拍）。
 3. 操作层 ✅：stage、commit、branch、merge、rebase、cherry-pick（含批量重排）、revert、stash、tag、remote、worktree（create/remove/lock/prune）、submodule（add/init/update/sync/deinit）。
 4. 历史层 ✅：任意文件选择、逐行 Blame、指定行范围（行范围审查评论）、提交跳转（提交信息/Hash/提交人搜索）。
-5. 自动化层 ✅：定时 Fetch 移入 Rust `RepositoryService`——单后台线程调度全部已开仓库、开关与间隔由前端设置下发、失败退避封顶 4×、每仓库单飞且手动 Fetch 共用同一单飞、完成推 `repository-auto-fetched` 事件；系统通知（成功↔失败转换时提示，文案由前端按语言下发）；网络门控（前置连通性探测，离线跳过且不升级退避）；电池供电降频（×3 封顶 30 分钟，接电即恢复；Windows 侧探测待接）；后台 Fetch 非交互执行 + 120 秒超时熔断。
+5. 自动化层 ✅：定时 Fetch 移入 Rust `RepositoryService`——单后台线程调度全部已开仓库、开关与间隔由前端设置下发、失败退避封顶 4×、每仓库单飞且手动 Fetch 共用同一单飞、完成推 `repository-auto-fetched` 事件；系统通知（成功↔失败转换时提示，文案由前端按语言下发）；网络门控（前置连通性探测，离线跳过且不升级退避）；电池供电降频（×3 封顶 30 分钟，接电即恢复；macOS `pmset` / Linux sysfs / Windows `GetSystemPowerStatus` 三平台探测）；后台 Fetch 非交互执行 + 120 秒超时熔断。
 6. 冲突层 ✅：gitlink（mode `160000`）冲突本地优先解析；分支前缀批量删除带预览、二次校验和并发变更校验。
 
-遗留可选增强（不阻塞使用）：凭据失败的前端交互引导、手动 Fetch 的取消入口、Windows 电池探测 FFI、其余写操作命令渐进接入 service。
+遗留可选增强（不阻塞使用）：凭据失败的前端交互引导、手动 Fetch 的取消入口、其余写操作命令渐进接入 service。
 
 分支前缀批量删除会先展示受影响的本地分支，并在后端再次校验删除范围；“删除前缀”实际是删除其下所有实际 refs，Git 本身不存在目录型分支。
 

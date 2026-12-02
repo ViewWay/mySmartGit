@@ -94,7 +94,9 @@ fn shorten(hash: &str) -> String {
 /// 会被解析成**父仓库**的 HEAD —— 这是一个真实的误判来源（曾让 deinit 后的子模块
 /// 被报告成「已检出父仓库提交」），所以必须核对 --show-toplevel 的归属。
 pub fn resolves_own_repository(dir: &Path) -> bool {
-    let top = optional(dir, &["rev-parse", "--show-toplevel"]).trim().to_string();
+    let top = optional(dir, &["rev-parse", "--show-toplevel"])
+        .trim()
+        .to_string();
     if top.is_empty() {
         return false;
     }
@@ -178,7 +180,10 @@ fn redact_url(raw: &str) -> (String, bool) {
     // 每个 SSH 子模块的地址都会被显示成 [redacted]@host，用户会误以为配置坏了。
     // 这是本模块与 git_remote.rs::redact_url 的有意差异（那边不区分裸用户名）。
     if let Some((host_part, path_part)) = scp_parts(raw) {
-        let userinfo = host_part.rsplit_once('@').map(|(user, _)| user).unwrap_or_default();
+        let userinfo = host_part
+            .rsplit_once('@')
+            .map(|(user, _)| user)
+            .unwrap_or_default();
         if userinfo.contains(':') {
             return (
                 format!(
@@ -203,7 +208,10 @@ pub fn has_embedded_credentials(raw: &str) -> bool {
         return rest[..authority_end].contains('@');
     }
     if let Some((host_part, _)) = scp_parts(raw) {
-        let userinfo = host_part.rsplit_once('@').map(|(user, _)| user).unwrap_or_default();
+        let userinfo = host_part
+            .rsplit_once('@')
+            .map(|(user, _)| user)
+            .unwrap_or_default();
         return userinfo.contains(':');
     }
     false
@@ -300,7 +308,10 @@ pub fn validate_submodule_url(raw: &str) -> Result<String, String> {
     if let Some((host, _)) = scp_parts(url) {
         // scp 形式有歧义：`fd::11/x`、`pass::arg` 这些传输助手写法也是「冒号前无斜杠」。
         // 因此要求主机段带点（或是 localhost / 显式 user@host），否则一律拒绝。
-        let userinfo = host.rsplit_once('@').map(|(user, _)| user).unwrap_or_default();
+        let userinfo = host
+            .rsplit_once('@')
+            .map(|(user, _)| user)
+            .unwrap_or_default();
         let hostname = host.rsplit('@').next().unwrap_or(host);
         if userinfo.contains(':') {
             return Err(
@@ -314,11 +325,14 @@ pub fn validate_submodule_url(raw: &str) -> Result<String, String> {
             return Ok(url.to_string());
         }
         return Err(
-            "看起来像 git@host:path，但主机名不完整（需要带点的主机名或显式 user@host）".to_string(),
+            "看起来像 git@host:path，但主机名不完整（需要带点的主机名或显式 user@host）"
+                .to_string(),
         );
     }
-    Err("Submodule 地址需要是 https/http/ssh/git/file URL、git@host:path 形式或本地绝对路径"
-        .to_string())
+    Err(
+        "Submodule 地址需要是 https/http/ssh/git/file URL、git@host:path 形式或本地绝对路径"
+            .to_string(),
+    )
 }
 
 /// 递归克隆源地址复用同一校验，错误文案按「地址」表述。
@@ -346,16 +360,14 @@ pub fn validate_submodule_name(root: &Path, raw: &str) -> Result<String, String>
     if name.contains('/') || name.contains('\\') || name.contains("..") || name.contains(' ') {
         return Err("Submodule 名称不能包含路径分隔符、.. 或空白".to_string());
     }
-    if name.contains(['[', ']', '"', '\'', '~', '^', ':', '?', '*', '{']) || name.starts_with('.')
+    if name.contains(['[', ']', '"', '\'', '~', '^', ':', '?', '*', '{'])
+        || name.starts_with('.')
         || name.ends_with('.')
         || name.ends_with(".lock")
     {
         return Err("Submodule 名称不能包含 config 特殊字符".to_string());
     }
-    if !succeeds(
-        root,
-        &["check-ref-format", "--allow-onelevel", name],
-    ) {
+    if !succeeds(root, &["check-ref-format", "--allow-onelevel", name]) {
         return Err(format!("Submodule 名称不符合 Git 命名规则：{name}"));
     }
     Ok(name.to_string())
@@ -407,14 +419,20 @@ fn validate_submodule_relative_path(root: &Path, raw: &str) -> Result<(String, P
     if path.starts_with('-') {
         return Err("Submodule 路径不能以 - 开头，否则会被 Git 当成命令选项".to_string());
     }
-    let segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
     if segments.is_empty() {
         return Err("Submodule 路径无效".to_string());
     }
     if segments.iter().any(|segment| *segment == "..") {
         return Err("Submodule 路径不能包含 ..，否则会把内容写到仓库外".to_string());
     }
-    if segments.iter().any(|segment| segment.eq_ignore_ascii_case(".git")) {
+    if segments
+        .iter()
+        .any(|segment| segment.eq_ignore_ascii_case(".git"))
+    {
         return Err("Submodule 路径不能占用 .git 目录".to_string());
     }
     if segments
@@ -495,10 +513,21 @@ fn configured_submodules(root: &Path) -> Vec<ConfiguredSubmodule> {
     if !root.join(".gitmodules").is_file() {
         return Vec::new();
     }
-    let raw = optional(root, &["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\."]);
+    let raw = optional(
+        root,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "--get-regexp",
+            "^submodule\\.",
+        ],
+    );
     let mut by_name: HashMap<String, ConfiguredSubmodule> = HashMap::new();
     for line in raw.lines() {
-        let Some(space) = line.find(' ') else { continue };
+        let Some(space) = line.find(' ') else {
+            continue;
+        };
         let (key, value) = (&line[..space], line[space + 1..].trim_start_matches(' '));
         let Some((name, field)) = submodule_field(key.trim()) else {
             continue;
@@ -525,13 +554,21 @@ fn configured_submodules(root: &Path) -> Vec<ConfiguredSubmodule> {
 
 /// 已 `submodule init` 过的段名集合（本地 .git/config 里存在 `submodule.<name>.url`）。
 fn initialized_names(root: &Path) -> HashSet<String> {
-    optional(root, &["config", "--local", "--get-regexp", "^submodule\\..*\\.url$"])
-        .lines()
-        .filter_map(|line| {
-            let key = line.split(' ').next()?.trim();
-            submodule_field(key).map(|(name, _)| name.to_string())
-        })
-        .collect()
+    optional(
+        root,
+        &[
+            "config",
+            "--local",
+            "--get-regexp",
+            "^submodule\\..*\\.url$",
+        ],
+    )
+    .lines()
+    .filter_map(|line| {
+        let key = line.split(' ').next()?.trim();
+        submodule_field(key).map(|(name, _)| name.to_string())
+    })
+    .collect()
 }
 
 /// `git ls-tree <ref> -- <path>` 里的 gitlink 提交（mode 160000）。
@@ -574,8 +611,7 @@ fn index_entries_at(root: &Path, path: &str) -> Vec<(String, String)> {
         .filter_map(|line| {
             let (meta, name) = line.split_once('\t')?;
             let fields: Vec<&str> = meta.split_whitespace().collect();
-            (fields.len() >= 2)
-                .then(|| (fields[0].to_string(), name.trim().to_string()))
+            (fields.len() >= 2).then(|| (fields[0].to_string(), name.trim().to_string()))
         })
         .collect()
 }
@@ -636,7 +672,9 @@ pub(crate) fn parse_submodule_details(root: &Path) -> Vec<RepositorySubmoduleDet
                     inner != path && inner.starts_with(&format!("{path}/"))
                 })
                 .count();
-            let name = entry.map(|entry| entry.name.clone()).unwrap_or_else(|| path.clone());
+            let name = entry
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| path.clone());
             RepositorySubmoduleDetail {
                 path: path.clone(),
                 name: name.clone(),
@@ -646,7 +684,8 @@ pub(crate) fn parse_submodule_details(root: &Path) -> Vec<RepositorySubmoduleDet
                 status: status
                     .map(|status| status.status.clone())
                     .unwrap_or_else(|| "unknown".to_string()),
-                initialized: initialized.contains(&name) || status.map(|s| s.status != "uninitialized").unwrap_or(false),
+                initialized: initialized.contains(&name)
+                    || status.map(|s| s.status != "uninitialized").unwrap_or(false),
                 head_commit: recorded.0,
                 staged_commit: recorded.1,
                 checked_out_commit: recorded.2,
@@ -708,22 +747,30 @@ pub fn load_submodule_pointer_diff(
     let (url, credentials_redacted) = entry
         .map(|entry| redact_url(&entry.url))
         .unwrap_or_else(|| ("".to_string(), false));
-    let name = entry.map(|e| e.name.clone()).unwrap_or_else(|| relative.clone());
+    let name = entry
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| relative.clone());
 
     let head_commit = ls_tree_gitlink(&root, "HEAD", &relative);
     let staged_commit = index_gitlink(&root, &relative);
     // 未初始化 / 已 deinit 的目录里 rev-parse 会上溯到父仓库，own_head 负责排除这种假阳性。
     let current_commit = own_head(&absolute);
     let uninitialized = current_commit.is_empty();
-    let detached = !uninitialized
-        && !succeeds(&absolute, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let detached =
+        !uninitialized && !succeeds(&absolute, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
     let dirty_files = own_dirty_count(&absolute);
 
-    let previous_commit = if head_commit.is_empty() { staged_commit.clone() } else { head_commit.clone() };
+    let previous_commit = if head_commit.is_empty() {
+        staged_commit.clone()
+    } else {
+        head_commit.clone()
+    };
     let target_commit = current_commit.clone();
     let pointer_staged = !staged_commit.is_empty() && staged_commit != head_commit;
     let pointer_unstaged = !current_commit.is_empty() && staged_commit != current_commit;
-    let changed = pointer_staged || pointer_unstaged || (!head_commit.is_empty() && head_commit != current_commit);
+    let changed = pointer_staged
+        || pointer_unstaged
+        || (!head_commit.is_empty() && head_commit != current_commit);
 
     let mut warnings: Vec<String> = Vec::new();
     let mut added_commits: Vec<SubmoduleCommitEntry> = Vec::new();
@@ -747,8 +794,19 @@ pub fn load_submodule_pointer_diff(
     } else {
         let range = format!("{previous_commit}..{target_commit}");
         let behind = format!("{target_commit}..{previous_commit}");
-        if !succeeds(&absolute, &["merge-base", "--is-ancestor", &previous_commit, &target_commit]) {
-            warnings.push("指针不是简单前移：旧提交不是新提交的祖先（子模块历史被改写、回退或分叉）".to_string());
+        if !succeeds(
+            &absolute,
+            &[
+                "merge-base",
+                "--is-ancestor",
+                &previous_commit,
+                &target_commit,
+            ],
+        ) {
+            warnings.push(
+                "指针不是简单前移：旧提交不是新提交的祖先（子模块历史被改写、回退或分叉）"
+                    .to_string(),
+            );
         } else {
             fast_forward = true;
         }
@@ -756,7 +814,11 @@ pub fn load_submodule_pointer_diff(
         // 只如实告知，不伪造计数。
         let countable = succeeds(
             &absolute,
-            &["rev-list", "--count", &format!("{previous_commit}..{target_commit}")],
+            &[
+                "rev-list",
+                "--count",
+                &format!("{previous_commit}..{target_commit}"),
+            ],
         ) && succeeds(
             &absolute,
             &["cat-file", "-e", &format!("{previous_commit}^{{commit}}")],
@@ -789,7 +851,12 @@ pub fn load_submodule_pointer_diff(
                 ));
             }
             // numstat 走「完整 diff」；只看计数，路径本身由 diff 视图负责。
-            for line in optional(&absolute, &["diff", "--numstat", &previous_commit, &target_commit]).lines() {
+            for line in optional(
+                &absolute,
+                &["diff", "--numstat", &previous_commit, &target_commit],
+            )
+            .lines()
+            {
                 let fields: Vec<&str> = line.split('\t').collect();
                 if fields.len() < 3 {
                     continue;
@@ -799,21 +866,21 @@ pub fn load_submodule_pointer_diff(
                 files_changed += 1;
             }
             if removed_count > 0 {
-                warnings.push(format!("指针同时丢掉了 {removed_count} 个提交（新指针不包含旧指针的历史）"));
+                warnings.push(format!(
+                    "指针同时丢掉了 {removed_count} 个提交（新指针不包含旧指针的历史）"
+                ));
             }
         } else {
-            warnings.push("旧提交不在子模块本地对象库中，无法列出新增提交；请先在子模块内 fetch".to_string());
+            warnings.push(
+                "旧提交不在子模块本地对象库中，无法列出新增提交；请先在子模块内 fetch".to_string(),
+            );
         }
     }
 
     let summary = if uninitialized {
         format!("{relative}：未初始化，没有可比对的提交")
     } else if !changed || previous_commit == target_commit {
-        format!(
-            "{}：指针未变化（{}）",
-            relative,
-            shorten(&target_commit)
-        )
+        format!("{}：指针未变化（{}）", relative, shorten(&target_commit))
     } else {
         format!(
             "{}：指针从 {} 移到 {}，新增 {added_count} 个提交，改动 {files_changed} 个文件 +{additions}/-{deletions}",
@@ -874,7 +941,9 @@ fn build_report(
     if affected.len() > AFFECTED_LIMIT {
         let total = affected.len();
         affected.truncate(AFFECTED_LIMIT);
-        warnings.push(format!("受影响项共 {total} 个，仅列出前 {AFFECTED_LIMIT} 个"));
+        warnings.push(format!(
+            "受影响项共 {total} 个，仅列出前 {AFFECTED_LIMIT} 个"
+        ));
     }
     SubmoduleOperationReport {
         action: action.to_string(),
@@ -908,7 +977,7 @@ pub fn add_repository_submodule(
         None => derived_path_from_url(&url)
             .and_then(|candidate| validate_submodule_relative_path(&root, &candidate).ok())
             .map(|(candidate, _)| candidate)
-            .ok_or_else(|| "无法从地址推断 Submodule 路径，请手动指定".to_string())?
+            .ok_or_else(|| "无法从地址推断 Submodule 路径，请手动指定".to_string())?,
     };
     let absolute = root.join(&relative);
     let name = match name {
@@ -948,12 +1017,8 @@ pub fn add_repository_submodule(
 
     // 路径占用判定：普通文件/目录占用一律拒绝；只有「已存在的仓库目录」允许在确认后收养。
     let index_entries = index_entries_at(&root, &relative);
-    let gitlink_taken = index_entries
-        .iter()
-        .any(|(mode, _)| mode == "160000");
-    let ordinary_taken = index_entries
-        .iter()
-        .any(|(mode, _)| mode != "160000");
+    let gitlink_taken = index_entries.iter().any(|(mode, _)| mode == "160000");
+    let ordinary_taken = index_entries.iter().any(|(mode, _)| mode != "160000");
     if gitlink_taken {
         return Err(format!(
             "该路径已被 Submodule 指针占用：{relative}（可能已从 .gitmodules 取消登记，请先处理再添加）"
@@ -985,9 +1050,8 @@ pub fn add_repository_submodule(
 
     if adopt_existing && !confirm {
         let mut preview_warnings = warnings;
-        preview_warnings.push(
-            "收养不会删除目录内容，但会把该目录的提交记录改写成父仓库的指针".to_string(),
-        );
+        preview_warnings
+            .push("收养不会删除目录内容，但会把该目录的提交记录改写成父仓库的指针".to_string());
         return Ok(build_report(
             &root,
             "submodule-add",
@@ -1145,7 +1209,11 @@ mod tests {
         let source = root.join("source");
         init_repository(&parent, "README.md", "父仓库初始提交");
         init_repository(&source, "lib.md", "子模块初始提交");
-        Sandbox { root, parent, source }
+        Sandbox {
+            root,
+            parent,
+            source,
+        }
     }
 
     fn path_of(dir: &Path) -> String {
@@ -1187,10 +1255,7 @@ mod tests {
             "https://host/a b",
             "user:pw@host.example:team/repo.git",
         ] {
-            assert!(
-                validate_submodule_url(raw).is_err(),
-                "应拒绝地址：{raw}"
-            );
+            assert!(validate_submodule_url(raw).is_err(), "应拒绝地址：{raw}");
         }
         for raw in [
             "https://host.example/team/repo.git",
@@ -1204,10 +1269,7 @@ mod tests {
             "/srv/local/repo.git",
             &format!("https://user:{LEAKED_TOKEN}@host.example/team/repo.git"),
         ] {
-            assert!(
-                validate_submodule_url(raw).is_ok(),
-                "应放行地址：{raw}"
-            );
+            assert!(validate_submodule_url(raw).is_ok(), "应放行地址：{raw}");
         }
         // file 协议开关只针对本地路径 / file://，http 地址绝不携带。
         assert!(uses_file_transport("/srv/local/repo.git"));
@@ -1225,7 +1287,8 @@ mod tests {
 
     #[test]
     fn redaction_scrubs_credentials_but_keeps_plain_ssh_usernames() {
-        let leaked = format!("https://user:{LEAKED_TOKEN}@host.example/team/repo.git?token=private");
+        let leaked =
+            format!("https://user:{LEAKED_TOKEN}@host.example/team/repo.git?token=private");
         let (safe, changed) = redact_url(&leaked);
         assert!(changed);
         assert!(!safe.contains(LEAKED_TOKEN));
@@ -1276,8 +1339,8 @@ mod tests {
             );
         }
         // 合法路径必须落在父仓库内。
-        let (relative, absolute) = validate_submodule_relative_path(root, "vendor\\deep\\mod")
-            .expect("合法路径");
+        let (relative, absolute) =
+            validate_submodule_relative_path(root, "vendor\\deep\\mod").expect("合法路径");
         assert_eq!(relative, "vendor/deep/mod");
         assert!(absolute.starts_with(root));
         // 段名既是 config 段名也参与 .git/modules 目录命名。
@@ -1287,7 +1350,10 @@ mod tests {
                 "应拒绝名称：{raw}"
             );
         }
-        assert_eq!(validate_submodule_name(root, "shared-lib").unwrap(), "shared-lib");
+        assert_eq!(
+            validate_submodule_name(root, "shared-lib").unwrap(),
+            "shared-lib"
+        );
     }
 
     #[test]
@@ -1336,7 +1402,10 @@ mod tests {
 
         let gitmodules =
             std::fs::read_to_string(sandbox.parent.join(".gitmodules")).expect("读 .gitmodules");
-        assert!(gitmodules.contains("[submodule \"vendor/lib\"]"), "{gitmodules}");
+        assert!(
+            gitmodules.contains("[submodule \"vendor/lib\"]"),
+            "{gitmodules}"
+        );
         assert!(gitmodules.contains("path = vendor/lib"), "{gitmodules}");
         assert!(
             gitmodules.contains(&format!("url = {}", path_of(&sandbox.source))),
@@ -1394,7 +1463,9 @@ mod tests {
         }
         assert!(!sandbox.parent.join(".gitmodules").exists());
         assert!(!std::path::Path::new("/tmp/branchline-pwned").exists());
-        assert!(git(&sandbox.parent, &["status", "--porcelain"]).trim().is_empty());
+        assert!(git(&sandbox.parent, &["status", "--porcelain"])
+            .trim()
+            .is_empty());
     }
 
     #[test]
@@ -1455,10 +1526,7 @@ mod tests {
             false,
         )
         .rejected("不可达地址必须失败");
-        assert!(
-            !error.contains(LEAKED_TOKEN),
-            "错误信息泄漏凭据：{error}"
-        );
+        assert!(!error.contains(LEAKED_TOKEN), "错误信息泄漏凭据：{error}");
         assert!(!error.contains("user:"), "错误信息泄漏凭据：{error}");
         assert!(error.contains("127.0.0.1:1"), "失败原因要可读：{error}");
         // 带凭据的地址本身也要给用户风险提示。
@@ -1482,7 +1550,11 @@ mod tests {
                     || entry.stderr.contains(LEAKED_TOKEN)
             })
             .collect();
-        assert!(leaked.is_empty(), "命令日志泄漏凭据：{:?}", leaked.iter().map(|e| &e.command).collect::<Vec<_>>());
+        assert!(
+            leaked.is_empty(),
+            "命令日志泄漏凭据：{:?}",
+            leaked.iter().map(|e| &e.command).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1491,7 +1563,13 @@ mod tests {
         // 直接改 .gitmodules 模拟「仓库里已经带凭据地址」的历史情况。
         git(
             &sandbox.parent,
-            &["config", "-f", ".gitmodules", "submodule.legacy.path", "vendor/legacy"],
+            &[
+                "config",
+                "-f",
+                ".gitmodules",
+                "submodule.legacy.path",
+                "vendor/legacy",
+            ],
         );
         git(
             &sandbox.parent,
@@ -1504,13 +1582,22 @@ mod tests {
             ],
         );
         let details = parse_submodule_details(&sandbox.parent);
-        assert_eq!(details.len(), 1, "{:?}", details.iter().map(|d| &d.path).collect::<Vec<_>>());
+        assert_eq!(
+            details.len(),
+            1,
+            "{:?}",
+            details.iter().map(|d| &d.path).collect::<Vec<_>>()
+        );
         let legacy = &details[0];
         assert_eq!(legacy.path, "vendor/legacy");
         assert_eq!(legacy.name, "legacy");
         assert!(legacy.credentials_redacted);
         assert!(!legacy.url.contains(LEAKED_TOKEN));
-        assert!(legacy.url.contains("[redacted]@host.example"), "{}", legacy.url);
+        assert!(
+            legacy.url.contains("[redacted]@host.example"),
+            "{}",
+            legacy.url
+        );
         assert_eq!(legacy.status, "unknown"); // 只有配置、没有工作区
     }
 
@@ -1548,8 +1635,7 @@ mod tests {
             .any(|warning| warning.contains("--force") || warning.contains("指针")));
         // 预览阶段仓库没有被动过。
         assert!(!sandbox.parent.join(".gitmodules").exists());
-        assert!(!git(&sandbox.parent, &["status", "--porcelain"])
-            .contains("vendor/adopted"));
+        assert!(!git(&sandbox.parent, &["status", "--porcelain"]).contains("vendor/adopted"));
 
         let executed = add_repository_submodule(
             &path_of(&sandbox.parent),
@@ -1585,13 +1671,22 @@ mod tests {
         assert!(report.executed);
         let gitmodules =
             std::fs::read_to_string(sandbox.parent.join(".gitmodules")).expect("读 .gitmodules");
-        assert!(gitmodules.contains("[submodule \"shared\"]"), "{gitmodules}");
+        assert!(
+            gitmodules.contains("[submodule \"shared\"]"),
+            "{gitmodules}"
+        );
         assert!(gitmodules.contains("path = vendor/pinned"), "{gitmodules}");
-        assert!(gitmodules.contains("branch = feat/tracking"), "{gitmodules}");
+        assert!(
+            gitmodules.contains("branch = feat/tracking"),
+            "{gitmodules}"
+        );
         let details = parse_submodule_details(&sandbox.parent);
         assert_eq!(details.len(), 1);
         assert_eq!(details[0].name, "shared");
-        assert_eq!(details[0].configured_branch.as_deref(), Some("feat/tracking"));
+        assert_eq!(
+            details[0].configured_branch.as_deref(),
+            Some("feat/tracking")
+        );
 
         // 同名段名给别的路径必须被拒，避免覆盖已有登记。
         let clash = add_repository_submodule(
@@ -1618,10 +1713,21 @@ mod tests {
         init_repository(&leaf, "leaf.md", "叶子提交");
         git(
             &sandbox.source,
-            &["-c", FILE_TRANSPORT_CONFIG, "submodule", "add", "--", &path_of(&leaf), "deps/leaf"],
+            &[
+                "-c",
+                FILE_TRANSPORT_CONFIG,
+                "submodule",
+                "add",
+                "--",
+                &path_of(&leaf),
+                "deps/leaf",
+            ],
         );
         git(&sandbox.source, &["add", ".gitmodules", "deps/leaf"]);
-        git(&sandbox.source, &["commit", "--quiet", "-m", "源仓库登记子模块"]);
+        git(
+            &sandbox.source,
+            &["commit", "--quiet", "-m", "源仓库登记子模块"],
+        );
 
         add_repository_submodule(
             &path_of(&sandbox.parent),
@@ -1634,7 +1740,14 @@ mod tests {
         .expect("添加外层子模块");
         git(
             &sandbox.parent,
-            &["-c", FILE_TRANSPORT_CONFIG, "submodule", "update", "--init", "--recursive"],
+            &[
+                "-c",
+                FILE_TRANSPORT_CONFIG,
+                "submodule",
+                "update",
+                "--init",
+                "--recursive",
+            ],
         );
 
         let details = parse_submodule_details(&sandbox.parent);
@@ -1690,8 +1803,8 @@ mod tests {
             ],
         );
 
-        let diff = load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib")
-            .expect("指针差异");
+        let diff =
+            load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib").expect("指针差异");
         assert!(diff.changed);
         assert!(!diff.uninitialized);
         assert!(diff.fast_forward);
@@ -1707,11 +1820,7 @@ mod tests {
             .iter()
             .map(|commit| commit.title.as_str())
             .collect();
-        assert_eq!(
-            titles,
-            vec!["子模块改动一", "子模块改动二"],
-            "{titles:?}"
-        );
+        assert_eq!(titles, vec!["子模块改动一", "子模块改动二"], "{titles:?}");
         assert!(diff.files_changed >= 2, "{:?}", diff.files_changed);
         assert!(diff.additions >= 2);
         assert!(diff.summary.contains("指针从"), "{}", diff.summary);
@@ -1737,14 +1846,17 @@ mod tests {
         let first = head(&checkout);
         advance(&checkout, "one.md", "被丢弃的提交");
         git(&sandbox.parent, &["add", "vendor/lib"]);
-        git(&sandbox.parent, &["commit", "--quiet", "-m", "指针移到被丢弃的提交"]);
+        git(
+            &sandbox.parent,
+            &["commit", "--quiet", "-m", "指针移到被丢弃的提交"],
+        );
 
         // 在子模块里回退到 first 再分叉出一条新历史。
         git(&checkout, &["checkout", "--quiet", &first]);
         advance(&checkout, "two.md", "分叉后的提交");
 
-        let diff = load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib")
-            .expect("指针差异");
+        let diff =
+            load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib").expect("指针差异");
         assert!(diff.changed);
         assert!(!diff.fast_forward, "非快进必须被识别");
         assert_eq!(diff.added_count, 1);
@@ -1771,7 +1883,10 @@ mod tests {
         .expect("添加子模块");
         git(&sandbox.parent, &["add", ".gitmodules", "vendor/lib"]);
         git(&sandbox.parent, &["commit", "--quiet", "-m", "登记子模块"]);
-        git(&sandbox.parent, &["submodule", "deinit", "--force", "--", "vendor/lib"]);
+        git(
+            &sandbox.parent,
+            &["submodule", "deinit", "--force", "--", "vendor/lib"],
+        );
 
         let diff = load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib")
             .expect("未初始化的指针差异");
@@ -1807,10 +1922,14 @@ mod tests {
         let checkout = sandbox.parent.join("vendor/lib");
         let start = head(&checkout);
         for index in 0..3 {
-            advance(&checkout, &format!("f{index}.md"), &format!("子模块提交 {index}"));
+            advance(
+                &checkout,
+                &format!("f{index}.md"),
+                &format!("子模块提交 {index}"),
+            );
         }
-        let diff = load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib")
-            .expect("指针差异");
+        let diff =
+            load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib").expect("指针差异");
         assert_eq!(diff.previous_commit, start);
         assert_eq!(diff.added_count, 3);
         assert_eq!(diff.added_commits.len(), 3);
@@ -1841,21 +1960,31 @@ mod tests {
         let fake = "0123456789012345678901234567890123456789";
         git(
             &sandbox.parent,
-            &["update-index", "--cacheinfo", &format!("160000,{fake},vendor/lib")],
+            &[
+                "update-index",
+                "--cacheinfo",
+                &format!("160000,{fake},vendor/lib"),
+            ],
         );
-        git(&sandbox.parent, &["commit", "--quiet", "-m", "指针指向缺失对象"]);
+        git(
+            &sandbox.parent,
+            &["commit", "--quiet", "-m", "指针指向缺失对象"],
+        );
 
-        let diff = load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib")
-            .expect("指针差异");
+        let diff =
+            load_submodule_pointer_diff(&path_of(&sandbox.parent), "vendor/lib").expect("指针差异");
         assert_eq!(diff.head_commit, fake);
         assert_eq!(diff.previous_commit, fake);
         assert!(diff.changed);
         // 旧对象读不出来时只能如实告知，不能伪造计数。
         assert_eq!(diff.added_count, 0);
         assert!(diff.added_commits.is_empty());
-        assert!(diff
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("不在子模块本地对象库")), "{:?}", diff.warnings);
+        assert!(
+            diff.warnings
+                .iter()
+                .any(|warning| warning.contains("不在子模块本地对象库")),
+            "{:?}",
+            diff.warnings
+        );
     }
 }

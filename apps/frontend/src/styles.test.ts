@@ -171,7 +171,7 @@ describe('semantic style architecture', () => {
     expect(features).not.toContain('.code-diff::-webkit-scrollbar:vertical')
     expect(features).toContain('.code-diff::-webkit-scrollbar-button { display: none; }')
     expect(themeOverrides).toContain('.theme-light *:not(.diff-viewer):not(.diff-viewer *)')
-    expect(base).toContain('*:not(.diff-viewer):not(.diff-viewer *) { scrollbar-width: thin; scrollbar-color: #667788 transparent; }')
+    expect(base).toContain('*:not(.diff-viewer):not(.diff-viewer *) { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }')
     expect(codeDiffRule).not.toMatch(/scrollbar-(?:width|color)\s*:/)
     expect(splitDiffRule).not.toMatch(/scrollbar-(?:width|color)\s*:/)
   })
@@ -186,7 +186,7 @@ describe('semantic style architecture', () => {
   })
 
   it('keeps scan-result checkboxes sized independently of the add-dialog input rule', () => {
-    const repositoryManager = readFileSync(new URL('./styles/repository-manager.css', import.meta.url), 'utf8')
+    const repositoryManager = readFileSync(new URL('./styles/repository-dialogs.css', import.meta.url), 'utf8')
     const checkboxRule = repositoryManager.match(/\.repository-scan-row input\[type='checkbox'\] \{[^}]+\}/)?.[0] ?? ''
     // 复选框若继承 .repository-add-dialog input 的 100% 宽，会把行内仓库路径文本挤成 0 宽。
     expect(checkboxRule).toContain('flex-shrink: 0;')

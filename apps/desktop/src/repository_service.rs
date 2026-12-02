@@ -173,16 +173,50 @@ fn probe_on_battery() -> Option<bool> {
     {
         parse_linux_power_supply(Path::new("/sys/class/power_supply"))
     }
-    // Windows 需 GetSystemPowerStatus FFI；本机无法编译验证，暂不盲写 unsafe，
-    // 返回 None 表示策略不介入（待有 Windows 构建反馈后再接）。
+    // Windows 走 GetSystemPowerStatus（kernel32，无需子进程）；探测失败或状态未知时返回 None，策略不介入。
     #[cfg(target_os = "windows")]
     {
-        None
+        windows_power_status()
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         None
     }
+}
+
+/// WinBase.h 里的常量（windows-sys 未导出，数值是稳定的 ABI 约定）：
+/// AC_LINE_OFFLINE=0、AC_LINE_ONLINE=1、AC_LINE_UNKNOWN=255。
+const AC_LINE_OFFLINE: u8 = 0;
+const AC_LINE_ONLINE: u8 = 1;
+
+/// `GetSystemPowerStatus` 的 ACLineStatus → 是否电池供电（纯函数，便于在任何平台单测）。
+fn parse_windows_ac_line_status(ac_line_status: u8) -> Option<bool> {
+    match ac_line_status {
+        AC_LINE_OFFLINE => Some(true),
+        AC_LINE_ONLINE => Some(false),
+        _ => None,
+    }
+}
+
+/// 调用 kernel32!GetSystemPowerStatus；返回 0 表示失败（例如权限/远程会话限制）。
+#[cfg(target_os = "windows")]
+fn windows_power_status() -> Option<bool> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS {
+        ACLineStatus: u8::MAX,
+        BatteryFlag: u8::MAX,
+        BatteryLifePercent: u8::MAX,
+        SystemStatusFlag: 0,
+        BatteryLifeTime: u32::MAX,
+        BatteryFullLifeTime: u32::MAX,
+    };
+    // SAFETY：传入的是栈上有效的 SYSTEM_POWER_STATUS 可变引用；该 API 只往这个结构体写入状态字节，
+    // 不保留指针，也不接受其他参数。
+    let ok = unsafe { GetSystemPowerStatus(&mut status) };
+    if ok == 0 {
+        return None;
+    }
+    parse_windows_ac_line_status(status.ACLineStatus)
 }
 
 /// 解析 `pmset -g batt` 输出（纯函数，便于单测）：电源来源行含
@@ -1450,6 +1484,15 @@ mod tests {
         assert_eq!(parse_pmset_battery(ac), Some(false));
         assert_eq!(parse_pmset_battery(""), None, "空输出未知");
         assert_eq!(parse_pmset_battery("garbage"), None, "无法解析未知");
+    }
+
+    /// Windows ACLineStatus 映射：离线=电池、在线=接电、其余（含 255 未知）不介入。
+    #[test]
+    fn parse_windows_ac_line_status_maps_offline_online_and_unknown() {
+        assert_eq!(parse_windows_ac_line_status(0), Some(true));
+        assert_eq!(parse_windows_ac_line_status(1), Some(false));
+        assert_eq!(parse_windows_ac_line_status(255), None);
+        assert_eq!(parse_windows_ac_line_status(2), None);
     }
 
     /// Linux sysfs 解析：AC 在线优先判接电；无 AC 且电池 Discharging 判电池；

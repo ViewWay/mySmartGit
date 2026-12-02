@@ -51,13 +51,10 @@ export function buildReplaceQuery(form: ReplaceForm): TextReplaceQuery {
   }
 }
 
-/** 替换前置校验：命中数为 0 不发起，正则回填引用先挡一道。 */
+/** 替换前置校验：命中数为 0 不发起，换行先挡一道；正则模式的 `$1` / `\1` 由后端按捕获组回填。 */
 export function validateReplaceForm(form: ReplaceForm, preview: ReplacePreview | null, t: Translate) {
   if (!form.pattern.trim()) return t('search.replaceFindRequired')
   if (preview && preview.totalOccurrences === 0) return t('search.noReplaceableHits')
-  if (form.regex && /([$\\]\d)/.test(form.replacement)) {
-    return t('search.regexBackrefUnsupported')
-  }
   if (/[\r\n]/.test(form.replacement)) return t('search.replaceNoNewlines')
   return null
 }

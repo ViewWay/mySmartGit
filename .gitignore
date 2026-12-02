@@ -17,3 +17,4 @@ apps/desktop/target/
 .branchline/
 *.key
 *.key.pub
+cargo-home/

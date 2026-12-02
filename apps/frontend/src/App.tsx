@@ -18,7 +18,7 @@ import { MergeQueuePanel } from './features/merge/MergeQueuePanel'
 import { RepositoryStructurePanel, type StructureView } from './features/repository/RepositoryStructurePanel'
 import { RemotePanel } from './features/remote/RemotePanel'
 import { RepositoryStructureTree } from './features/repository/RepositoryStructureTree'
-import { RepositoryManagerPage } from './features/repository/RepositoryManagerPage'
+import { ProjectsPage } from './features/projects/ProjectsPage'
 import type { FavoriteRepository } from './features/repository/repositorySwitcher'
 import { RepositoryQuickSwitcher } from './features/repository/RepositoryQuickSwitcher'
 import { resolveRepositoryStructureSelection, type RepositoryStructureSelection } from './features/repository/repositoryTree'
@@ -38,7 +38,7 @@ import { SHORTCUT_ENTRIES } from './features/preferences/shortcuts'
 import { useI18n } from './i18n'
 import { buildMenuLabels, menuActionHandlers, menuRecentIndex } from './menu/menuBridge'
 import { useNativeMenu, type NativeMenuState } from './menu/useNativeMenu'
-import { setPreference, usePreferences, type ThemePreference } from './preferences'
+import { getPreferences, setPreference, usePreferences, type ThemePreference } from './preferences'
 import { RebaseDialog } from './features/operation/RebaseDialog'
 import { CherryPickDialog } from './features/operation/CherryPickDialog'
 import { buildCommitGraphLayout, lanePosition, type CommitGraphRow } from './features/graph/commitGraphLayout'
@@ -611,7 +611,8 @@ export default function App() {
   const prefersDark = useSyncExternalStore(subscribePrefersDark, prefersDarkSnapshot, prefersDarkSnapshot)
   const resolvedTheme = theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme
   const { repository, structureRepository, parentRepository, recentRepositories, favoriteRepositories, registerRepository, toggleFavorite, forgetRepository, openingRepository, fetching, repositoryNotice, pauseRepositoryNotice, resumeRepositoryNotice, setRepositoryNotice, applySnapshot, applyStructureSnapshot, openRepository, openRepositoryPath, openSubmodulePath, returnToParentRepository, fetchNow, autoFetchEnabled, fetchIntervalMinutes, localPollingEnabled, localPollingIntervalSeconds, setAutoFetchEnabled, setFetchIntervalMinutes, setLocalPollingEnabled, setLocalPollingIntervalSeconds, lastFetchAt } = useRepositoryWorkspace()
-  const [repositoryManagerOpen, setRepositoryManagerOpen] = useState(false)
+  // 启动时先进入项目页（可在偏好设置里关闭），再由用户选择要打开的仓库。
+  const [repositoryManagerOpen, setRepositoryManagerOpen] = useState(() => getPreferences().openProjectsOnStartup)
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState('branchline.sidebarCollapsed.v1', false, (value): value is boolean => typeof value === 'boolean')
   const [sidebarWidth, setSidebarWidth] = usePersistentState('branchline.sidebarWidth.v1', 232, isSidebarWidth)
   const [inspectorWidth, setInspectorWidth] = usePersistentState('branchline.inspectorWidth.v1', 360, isInspectorWidth)
@@ -1709,7 +1710,7 @@ export default function App() {
           </section>
         </section>}
       </div>
-      </> : <RepositoryManagerPage recent={recentRepositories} favorites={favoriteRepositories} current={repository} opening={openingRepository} theme={resolvedTheme} onToggleTheme={() => setPreference('theme', nextThemePreference[theme])} onBack={() => setRepositoryManagerOpen(false)} onOpen={(path) => void handleOpenRepositoryPath(path)} onRegister={registerRepository} onToggleFavorite={toggleFavorite} onForget={forgetRepository} onNotice={setRepositoryNotice}/>}
+      </> : <ProjectsPage recent={recentRepositories} favorites={favoriteRepositories} currentPath={repository?.path ?? null} opening={openingRepository} theme={resolvedTheme} onToggleTheme={() => setPreference('theme', nextThemePreference[theme])} onOpenPreferences={() => setPreferencesOpen(true)} onOpen={(path) => void handleOpenRepositoryPath(path)} onReturn={() => setRepositoryManagerOpen(false)} onRegister={registerRepository} onToggleFavorite={toggleFavorite} onForget={forgetRepository} onNotice={setRepositoryNotice}/>}
     </div>
     {paletteOpen && repository && !repositoryManagerOpen && <div className="search-palette" role="dialog" aria-label={t('shell.searchPaletteTitle')}>
       <div className="search-palette-input">

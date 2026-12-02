@@ -1,22 +1,22 @@
 use crate::models::{
-    BlameLine, CommandLogEntry, ConflictFileContent, DiffLine, FileHistoryEntry, GitUserConfig, MergeCandidate,
-    MergeQueueSnapshot, RebasePreview, RepositoryBranchTracking, RepositoryCommit,
+    BlameLine, CommandLogEntry, ConflictFileContent, DiffLine, FileHistoryEntry, GitUserConfig,
+    MergeCandidate, MergeQueueSnapshot, RebasePreview, RepositoryBranchTracking, RepositoryCommit,
     RepositoryCommitStats, RepositoryCommitTemplate, RepositoryComparison, RepositoryFile,
     RepositoryHistoryPage, RepositoryOperationState, RepositoryOperationStep, RepositorySnapshot,
     RepositoryStash, RepositorySubmodule, RepositoryWorktree,
 };
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     fs,
     hash::{Hash, Hasher},
-    path::{Path, PathBuf},
     io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use std::sync::{Arc, Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -33,7 +33,10 @@ fn command_logs() -> &'static Mutex<Vec<CommandLogEntry>> {
 }
 
 fn next_command_log_id() -> u64 {
-    let mut id = COMMAND_LOG_ID.get_or_init(|| Mutex::new(0)).lock().expect("command log id lock");
+    let mut id = COMMAND_LOG_ID
+        .get_or_init(|| Mutex::new(0))
+        .lock()
+        .expect("command log id lock");
     *id += 1;
     *id
 }
@@ -44,10 +47,15 @@ fn redact_log_urls(value: &str) -> String {
     while let Some(scheme_end) = remaining.find("://") {
         let authority_start = scheme_end + 3;
         let url_end = remaining[authority_start..]
-            .find(|character: char| character.is_whitespace() || matches!(character, '\'' | '"' | '<' | '>'))
-            .map(|index| authority_start + index).unwrap_or(remaining.len());
-        let authority_end = remaining[authority_start..url_end].find(['/', '?', '#'])
-            .map(|index| authority_start + index).unwrap_or(url_end);
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, '\'' | '"' | '<' | '>')
+            })
+            .map(|index| authority_start + index)
+            .unwrap_or(remaining.len());
+        let authority_end = remaining[authority_start..url_end]
+            .find(['/', '?', '#'])
+            .map(|index| authority_start + index)
+            .unwrap_or(url_end);
         result.push_str(&remaining[..authority_start]);
         let authority = &remaining[authority_start..authority_end];
         if let Some(at) = authority.rfind('@') {
@@ -71,21 +79,37 @@ fn redact_log_urls(value: &str) -> String {
 
 fn sanitize_command(args: &[String]) -> String {
     let mut redact_next = false;
-    args.iter().map(|part| {
-        let value = if redact_next { "[redacted]".to_string() } else {
-            let safe = redact_log_urls(part);
-            let shortened: String = safe.chars().take(180).collect();
-            if shortened.chars().count() < safe.chars().count() { format!("{shortened}…") } else { shortened }
-        };
-        redact_next = matches!(part.as_str(), "-m" | "--message" | "user.email" | "user.name");
-        value
-    }).collect::<Vec<_>>().join(" ")
+    args.iter()
+        .map(|part| {
+            let value = if redact_next {
+                "[redacted]".to_string()
+            } else {
+                let safe = redact_log_urls(part);
+                let shortened: String = safe.chars().take(180).collect();
+                if shortened.chars().count() < safe.chars().count() {
+                    format!("{shortened}…")
+                } else {
+                    shortened
+                }
+            };
+            redact_next = matches!(
+                part.as_str(),
+                "-m" | "--message" | "user.email" | "user.name"
+            );
+            value
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn limit_log_output(value: String) -> String {
     let value = redact_log_urls(&value);
     let shortened: String = value.chars().take(20_000).collect();
-    if shortened.chars().count() < value.chars().count() { format!("{shortened}\n… 输出已截断") } else { shortened }
+    if shortened.chars().count() < value.chars().count() {
+        format!("{shortened}\n… 输出已截断")
+    } else {
+        shortened
+    }
 }
 
 #[cfg(test)]
@@ -96,24 +120,41 @@ mod command_log_redaction_tests {
     fn hides_url_credentials_and_queries_in_commands_and_output() {
         let source = "https://user:secret@example.com/team/repo.git?token=private";
         let command = sanitize_command(&["clone".into(), source.into()]);
-        let output = limit_log_output(format!("Cloning {source}\nssh://git@example.com/team/repo.git"));
+        let output = limit_log_output(format!(
+            "Cloning {source}\nssh://git@example.com/team/repo.git"
+        ));
         for value in [command, output] {
             assert!(!value.contains("secret"));
             assert!(!value.contains("private"));
             assert!(value.contains("example.com/team/repo.git"));
         }
-        assert_eq!(limit_log_output("plain output\nhttps://example.com/repo.git".into()), "plain output\nhttps://example.com/repo.git");
+        assert_eq!(
+            limit_log_output("plain output\nhttps://example.com/repo.git".into()),
+            "plain output\nhttps://example.com/repo.git"
+        );
     }
 }
 
-fn record_command(path: &Path, args: &[String], output: &std::process::Output, started: SystemTime) {
+fn record_command(
+    path: &Path,
+    args: &[String],
+    output: &std::process::Output,
+    started: SystemTime,
+) {
     let stdout = limit_log_output(String::from_utf8_lossy(&output.stdout).trim().to_string());
     let stderr = limit_log_output(String::from_utf8_lossy(&output.stderr).trim().to_string());
     let entry = CommandLogEntry {
         id: next_command_log_id(),
-        started_at: started.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
+        started_at: started
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
         duration_ms: started.elapsed().unwrap_or(Duration::ZERO).as_millis(),
-        command: if path.as_os_str().is_empty() { format!("git {}", sanitize_command(args)) } else { format!("git -C {} {}", path.display(), sanitize_command(args)) },
+        command: if path.as_os_str().is_empty() {
+            format!("git {}", sanitize_command(args))
+        } else {
+            format!("git -C {} {}", path.display(), sanitize_command(args))
+        },
         working_directory: path.to_string_lossy().to_string(),
         success: output.status.success(),
         exit_code: output.status.code(),
@@ -122,16 +163,24 @@ fn record_command(path: &Path, args: &[String], output: &std::process::Output, s
     };
     if let Ok(mut logs) = command_logs().lock() {
         logs.push(entry);
-        if logs.len() > 500 { let excess = logs.len() - 500; logs.drain(0..excess); }
+        if logs.len() > 500 {
+            let excess = logs.len() - 500;
+            logs.drain(0..excess);
+        }
     }
 }
 
 pub fn load_command_logs() -> Vec<CommandLogEntry> {
-    command_logs().lock().map(|logs| logs.clone()).unwrap_or_default()
+    command_logs()
+        .lock()
+        .map(|logs| logs.clone())
+        .unwrap_or_default()
 }
 
 pub fn clear_command_logs() {
-    if let Ok(mut logs) = command_logs().lock() { logs.clear(); }
+    if let Ok(mut logs) = command_logs().lock() {
+        logs.clear();
+    }
 }
 
 /// 隔离夹具里的提交身份：测试仓库不得借用开发机的 user.name/user.email，
@@ -253,7 +302,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let args: Vec<String> = args.into_iter().map(|value| value.as_ref().to_string_lossy().to_string()).collect();
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|value| value.as_ref().to_string_lossy().to_string())
+        .collect();
     let started = SystemTime::now();
     #[cfg(test)]
     isolate_test_git_environment();
@@ -281,7 +333,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let args: Vec<String> = args.into_iter().map(|value| value.as_ref().to_string_lossy().to_string()).collect();
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|value| value.as_ref().to_string_lossy().to_string())
+        .collect();
     let started = SystemTime::now();
     #[cfg(test)]
     isolate_test_git_environment();
@@ -368,7 +423,11 @@ fn default_global_commit_template_path() -> Result<PathBuf, String> {
 fn resolved_git_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     let value = git_output(root, &["rev-parse", "--git-path", name])?;
     let path = PathBuf::from(value.trim());
-    Ok(if path.is_absolute() { path } else { root.join(path) })
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        root.join(path)
+    })
 }
 
 pub fn load_git_user_config() -> GitUserConfig {
@@ -475,7 +534,10 @@ pub fn update_repository_commit_template(
     let template_path = resolved_git_path(&root, "branchline-commit-template.txt")?;
     let template_content = content.replace("\r\n", "\n");
     if template_content.trim().is_empty() {
-        let _ = git_output(&root, &["config", "--local", "--unset-all", "commit.template"]);
+        let _ = git_output(
+            &root,
+            &["config", "--local", "--unset-all", "commit.template"],
+        );
         let _ = fs::remove_file(&template_path);
     } else {
         if let Some(parent) = template_path.parent() {
@@ -484,12 +546,17 @@ pub fn update_repository_commit_template(
         fs::write(&template_path, template_content.as_bytes())
             .map_err(|error| format!("写入仓库提交模板失败：{error}"))?;
         let template_path = template_path.to_string_lossy().to_string();
-        git_output(&root, &["config", "--local", "commit.template", &template_path])?;
+        git_output(
+            &root,
+            &["config", "--local", "commit.template", &template_path],
+        )?;
     }
     read_repository(repository_path)
 }
 
-pub fn clear_repository_commit_template(repository_path: &str) -> Result<RepositorySnapshot, String> {
+pub fn clear_repository_commit_template(
+    repository_path: &str,
+) -> Result<RepositorySnapshot, String> {
     update_repository_commit_template(repository_path, "")
 }
 
@@ -779,7 +846,11 @@ fn assign_lane_streaming(active: &mut HashMap<String, usize>, commit: &mut Repos
 
     let mut reserved: HashSet<usize> = active.values().copied().collect();
     let parents: &[String] = if commit.status.as_deref() == Some("stash") {
-        commit.parents.first().map(|_| &commit.parents[..1]).unwrap_or(&[])
+        commit
+            .parents
+            .first()
+            .map(|_| &commit.parents[..1])
+            .unwrap_or(&[])
     } else {
         &commit.parents
     };
@@ -809,7 +880,10 @@ pub(crate) fn parse_commits(path: &Path, limit: usize) -> Vec<RepositoryCommit> 
 }
 
 pub(crate) fn parse_commits_cli(path: &Path, limit: usize) -> Vec<RepositoryCommit> {
-    let max_count = format!("--max-count={}", limit.clamp(COMMIT_GRAPH_LIMIT, MAX_COMMIT_GRAPH_LIMIT));
+    let max_count = format!(
+        "--max-count={}",
+        limit.clamp(COMMIT_GRAPH_LIMIT, MAX_COMMIT_GRAPH_LIMIT)
+    );
     let output = optional_git_output(
         path,
         &[
@@ -935,12 +1009,20 @@ impl HistoryStream {
                         consumed = true;
                     }
                     if !consumed {
-                        return if record.is_empty() { None } else { Some(record) };
+                        return if record.is_empty() {
+                            None
+                        } else {
+                            Some(record)
+                        };
                     }
                 }
                 Step::End => {
                     self.finish();
-                    return if record.is_empty() { None } else { Some(record) };
+                    return if record.is_empty() {
+                        None
+                    } else {
+                        Some(record)
+                    };
                 }
             }
         }
@@ -1007,7 +1089,9 @@ fn history_streams() -> &'static Mutex<HashMap<String, HistoryStream>> {
 }
 
 fn clamp_history_page(requested: Option<usize>) -> usize {
-    requested.unwrap_or(HISTORY_PAGE_DEFAULT).clamp(1, HISTORY_PAGE_MAX)
+    requested
+        .unwrap_or(HISTORY_PAGE_DEFAULT)
+        .clamp(1, HISTORY_PAGE_MAX)
 }
 
 /// 启动（或替换）一个历史流会话：同仓库同类型的旧流先被 kill+wait——
@@ -1107,7 +1191,8 @@ fn fill_graph_page(stream: &mut HistoryStream, page_size: usize) -> RepositoryHi
     page.emitted = stream.emitted;
     page.truncated = truncated;
     if truncated && page.notice.is_none() {
-        page.notice = Some("部分提交标题/正文超出字符预算，已显式截断（单条上限 400/4000 字符）".into());
+        page.notice =
+            Some("部分提交标题/正文超出字符预算，已显式截断（单条上限 400/4000 字符）".into());
     }
     page.page_bytes = bytes;
     page
@@ -1136,7 +1221,8 @@ fn fill_entry_page(stream: &mut HistoryStream, page_size: usize) -> RepositoryHi
     page.emitted = stream.emitted;
     page.truncated = truncated;
     if truncated && page.notice.is_none() {
-        page.notice = Some("部分提交标题/正文超出字符预算，已显式截断（单条上限 400/4000 字符）".into());
+        page.notice =
+            Some("部分提交标题/正文超出字符预算，已显式截断（单条上限 400/4000 字符）".into());
     }
     page.page_bytes = bytes;
     page
@@ -1181,7 +1267,8 @@ pub fn start_repository_history_stream(
         "--date-order".into(),
         "--date=iso-strict".into(),
         HISTORY_GRAPH_FORMAT.into(),
-    ].to_vec();
+    ]
+    .to_vec();
     let id = begin_history_stream(root, HistoryStreamKind::Graph, &args)?;
     history_page(&id, HistoryStreamKind::Graph, page_size)
 }
@@ -1212,7 +1299,8 @@ pub fn start_repository_file_history_stream(
         HISTORY_FILE_FORMAT.into(),
         "--".into(),
         file_path,
-    ].to_vec();
+    ]
+    .to_vec();
     let id = begin_history_stream(root, HistoryStreamKind::File, &args)?;
     history_page(&id, HistoryStreamKind::File, page_size)
 }
@@ -1248,7 +1336,8 @@ pub fn start_repository_line_history_stream(
         revision,
         "-L".into(),
         line_range,
-    ].to_vec();
+    ]
+    .to_vec();
     let id = begin_history_stream(root, HistoryStreamKind::Line, &args)?;
     history_page(&id, HistoryStreamKind::Line, page_size)
 }
@@ -1681,8 +1770,12 @@ fn parse_diff_text(diff: &str, show_whitespace: bool) -> Vec<DiffLine> {
                     continue;
                 }
             }
-            if let Some(row) = deletion { pending_deletions.push(row.clone()); }
-            if let Some(row) = addition { pending_additions.push(row.clone()); }
+            if let Some(row) = deletion {
+                pending_deletions.push(row.clone());
+            }
+            if let Some(row) = addition {
+                pending_additions.push(row.clone());
+            }
         }
         normalized.append(&mut pending_deletions);
         normalized.append(&mut pending_additions);
@@ -1690,9 +1783,22 @@ fn parse_diff_text(diff: &str, show_whitespace: bool) -> Vec<DiffLine> {
     normalized
 }
 
-pub fn parse_diff(path: &Path, file_path: &str, show_whitespace: bool) -> Result<Vec<DiffLine>, String> {
-    let mut args = vec!["-c", "core.quotepath=false", "diff", "--no-color", "--unified=100000", "HEAD"]
-        .into_iter().map(str::to_string).collect::<Vec<_>>();
+pub fn parse_diff(
+    path: &Path,
+    file_path: &str,
+    show_whitespace: bool,
+) -> Result<Vec<DiffLine>, String> {
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--unified=100000",
+        "HEAD",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
     args.push("--".into());
     args.push(file_path.into());
     let diff = optional_git_output(path, &args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1731,10 +1837,22 @@ pub fn parse_diff(path: &Path, file_path: &str, show_whitespace: bool) -> Result
     Ok(rows)
 }
 
-pub fn parse_unstaged_diff(path: &Path, file_path: &str, show_whitespace: bool) -> Result<Vec<DiffLine>, String> {
+pub fn parse_unstaged_diff(
+    path: &Path,
+    file_path: &str,
+    show_whitespace: bool,
+) -> Result<Vec<DiffLine>, String> {
     let file_path = validated_file_path(file_path)?;
-    let mut args = vec!["-c", "core.quotepath=false", "diff", "--no-color", "--unified=100000"]
-        .into_iter().map(str::to_string).collect::<Vec<_>>();
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--unified=100000",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
     args.push("--".into());
     args.push(file_path.clone());
     let diff = optional_git_output(path, &args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1773,10 +1891,23 @@ pub fn parse_unstaged_diff(path: &Path, file_path: &str, show_whitespace: bool) 
     Ok(rows)
 }
 
-pub fn parse_staged_diff(path: &Path, file_path: &str, show_whitespace: bool) -> Result<Vec<DiffLine>, String> {
+pub fn parse_staged_diff(
+    path: &Path,
+    file_path: &str,
+    show_whitespace: bool,
+) -> Result<Vec<DiffLine>, String> {
     let file_path = validated_file_path(file_path)?;
-    let mut args = vec!["-c", "core.quotepath=false", "diff", "--cached", "--no-color", "--unified=100000"]
-        .into_iter().map(str::to_string).collect::<Vec<_>>();
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--cached",
+        "--no-color",
+        "--unified=100000",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
     args.push("--".into());
     args.push(file_path);
     let diff = optional_git_output(path, &args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1827,13 +1958,13 @@ pub fn parse_compare_diff(
     let target_hash = resolve_commit(&root, target)?;
     let range = format!("{base_hash}..{target_hash}");
     let mut args = vec![
-            "-c".into(),
-            "core.quotepath=false".into(),
-            "diff".into(),
-            "--no-color".into(),
-            range,
-            "--unified=100000".into(),
-        ];
+        "-c".into(),
+        "core.quotepath=false".into(),
+        "diff".into(),
+        "--no-color".into(),
+        range,
+        "--unified=100000".into(),
+    ];
     args.push("--".into());
     args.push(file_path);
     let diff = git_output_owned(&root, &args)?;
@@ -1934,9 +2065,17 @@ fn normalized_path_key(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn worktree_entry<'a>(root: &Path, requested_path: &str, worktrees: &'a [RepositoryWorktree]) -> Result<&'a RepositoryWorktree, String> {
+fn worktree_entry<'a>(
+    root: &Path,
+    requested_path: &str,
+    worktrees: &'a [RepositoryWorktree],
+) -> Result<&'a RepositoryWorktree, String> {
     let requested = PathBuf::from(requested_path.trim());
-    let requested = if requested.is_absolute() { requested } else { root.join(requested) };
+    let requested = if requested.is_absolute() {
+        requested
+    } else {
+        root.join(requested)
+    };
     let key = normalized_path_key(&requested);
     worktrees
         .iter()
@@ -1972,7 +2111,11 @@ pub fn create_repository_worktree(
         return Err("Worktree 目录不能为空".into());
     }
     let destination = PathBuf::from(requested);
-    let destination = if destination.is_absolute() { destination } else { root.join(destination) };
+    let destination = if destination.is_absolute() {
+        destination
+    } else {
+        root.join(destination)
+    };
     if parse_worktrees(&root).iter().any(|worktree| {
         normalized_path_key(Path::new(&worktree.path)) == normalized_path_key(&destination)
     }) {
@@ -1987,7 +2130,9 @@ pub fn create_repository_worktree(
         &root,
         &["check-ref-format".into(), "--branch".into(), branch.into()],
     )?;
-    let branch_exists = parse_local_branches(&root).iter().any(|item| item == branch);
+    let branch_exists = parse_local_branches(&root)
+        .iter()
+        .any(|item| item == branch);
     if create_branch && branch_exists {
         return Err(format!("分支已存在：{branch}"));
     }
@@ -2000,11 +2145,18 @@ pub fn create_repository_worktree(
         args.extend(["-b".into(), branch.into()]);
     }
     args.push(destination.to_string_lossy().to_string());
-    args.push(if create_branch { "HEAD".into() } else { branch.into() });
+    args.push(if create_branch {
+        "HEAD".into()
+    } else {
+        branch.into()
+    });
     git_output_owned(&root, &args).map(|_| ())
 }
 
-pub fn remove_repository_worktree(repository_path: &str, worktree_path: &str) -> Result<(), String> {
+pub fn remove_repository_worktree(
+    repository_path: &str,
+    worktree_path: &str,
+) -> Result<(), String> {
     let root = repository_root(repository_path)?;
     let worktrees = parse_worktrees(&root);
     let worktree = worktree_entry(&root, worktree_path, &worktrees)?;
@@ -2018,7 +2170,11 @@ pub fn remove_repository_worktree(repository_path: &str, worktree_path: &str) ->
     .map(|_| ())
 }
 
-pub fn set_repository_worktree_lock(repository_path: &str, worktree_path: &str, locked: bool) -> Result<(), String> {
+pub fn set_repository_worktree_lock(
+    repository_path: &str,
+    worktree_path: &str,
+    locked: bool,
+) -> Result<(), String> {
     let root = repository_root(repository_path)?;
     let worktrees = parse_worktrees(&root);
     let worktree = worktree_entry(&root, worktree_path, &worktrees)?;
@@ -2041,7 +2197,10 @@ pub fn prune_repository_worktrees(repository_path: &str) -> Result<(), String> {
     git_output(&root, &["worktree", "prune"]).map(|_| ())
 }
 
-pub fn initialize_repository_submodule(repository_path: &str, submodule_path: &str) -> Result<(), String> {
+pub fn initialize_repository_submodule(
+    repository_path: &str,
+    submodule_path: &str,
+) -> Result<(), String> {
     let root = repository_root(repository_path)?;
     let submodule = validated_submodule_path(&root, submodule_path)?;
     git_output_owned(
@@ -2051,7 +2210,10 @@ pub fn initialize_repository_submodule(repository_path: &str, submodule_path: &s
     .map(|_| ())
 }
 
-pub fn update_repository_submodule(repository_path: &str, submodule_path: Option<&str>) -> Result<(), String> {
+pub fn update_repository_submodule(
+    repository_path: &str,
+    submodule_path: Option<&str>,
+) -> Result<(), String> {
     let root = repository_root(repository_path)?;
     let mut args = vec![
         "submodule".into(),
@@ -2060,7 +2222,10 @@ pub fn update_repository_submodule(repository_path: &str, submodule_path: Option
         "--recursive".into(),
     ];
     if let Some(submodule_path) = submodule_path {
-        args.extend(["--".into(), validated_submodule_path(&root, submodule_path)?]);
+        args.extend([
+            "--".into(),
+            validated_submodule_path(&root, submodule_path)?,
+        ]);
     }
     git_output_owned(&root, &args).map(|_| ())
 }
@@ -2070,7 +2235,10 @@ pub fn sync_repository_submodules(repository_path: &str) -> Result<(), String> {
     git_output(&root, &["submodule", "sync", "--recursive"]).map(|_| ())
 }
 
-pub fn deinitialize_repository_submodule(repository_path: &str, submodule_path: &str) -> Result<(), String> {
+pub fn deinitialize_repository_submodule(
+    repository_path: &str,
+    submodule_path: &str,
+) -> Result<(), String> {
     let root = repository_root(repository_path)?;
     let submodule = validated_submodule_path(&root, submodule_path)?;
     git_output_owned(
@@ -2375,18 +2543,16 @@ fn revert_steps(
             .unwrap_or_else(|_| hash.clone())
             .trim()
             .to_string();
-        let (title, author) = git_output(
-            root,
-            &["show", "-s", "--format=%s%x1f%an", full.as_str()],
-        )
-        .map(|value| {
-            let mut fields = value.trim().split('\x1f');
-            (
-                fields.next().unwrap_or_default().to_string(),
-                fields.next().unwrap_or_default().to_string(),
-            )
-        })
-        .unwrap_or_default();
+        let (title, author) =
+            git_output(root, &["show", "-s", "--format=%s%x1f%an", full.as_str()])
+                .map(|value| {
+                    let mut fields = value.trim().split('\x1f');
+                    (
+                        fields.next().unwrap_or_default().to_string(),
+                        fields.next().unwrap_or_default().to_string(),
+                    )
+                })
+                .unwrap_or_default();
         steps.push(RepositoryOperationStep {
             short_hash: full.chars().take(7).collect(),
             hash: full,
@@ -2471,14 +2637,7 @@ fn repository_operation(root: &Path) -> Option<RepositoryOperationState> {
             // 但不写 MERGE_HEAD / CHERRY_PICK_HEAD；多提交还原时另有 sequencer 目录。
             let current_commit = read_trimmed(&revert_head);
             let message = read_trimmed(&git_internal_path(root, "MERGE_MSG"))
-                .map(|value| {
-                    value
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string()
-                })
+                .map(|value| value.lines().next().unwrap_or_default().trim().to_string())
                 .filter(|value| !value.is_empty())
                 .or_else(|| {
                     current_commit.as_ref().and_then(|hash| {
@@ -2621,7 +2780,10 @@ pub fn repository_state_token(selected_path: &str) -> Result<String, String> {
     references.hash(&mut hasher);
     worktrees.hash(&mut hasher);
 
-    for record in status.split(|byte| *byte == 0).filter(|record| record.len() > 3) {
+    for record in status
+        .split(|byte| *byte == 0)
+        .filter(|record| record.len() > 3)
+    {
         let relative_path = String::from_utf8_lossy(&record[3..]);
         let path = root.join(relative_path.as_ref());
         path.hash(&mut hasher);
@@ -2961,11 +3123,7 @@ pub fn cherry_pick_repository_commit_with_mainline(
         // 重复拣选/已应用的提交会留下空拣选状态：没有任何内容可提交，但 CHERRY_PICK_HEAD
         // 仍挂在那里。判定必须走结构信号（见 is_empty_cherry_pick_state），不能匹配错误文案。
         Err(_) if is_empty_cherry_pick_state(&root) => {
-            git_output_owned(
-                &root,
-                &["cherry-pick".into(), "--skip".into()],
-            )
-            .map(|_| ())
+            git_output_owned(&root, &["cherry-pick".into(), "--skip".into()]).map(|_| ())
         }
         Err(error) => {
             // A gitlink has no mergeable file content. Keep the current branch's
@@ -3732,14 +3890,14 @@ pub fn load_stash_file_diff(
     resolve_commit(&root, reference)?;
     let base = format!("{reference}^1");
     let mut tracked_args = vec![
-            "-c".into(),
-            "core.quotepath=false".into(),
-            "diff".into(),
-            "--no-color".into(),
-            base,
-            reference.into(),
-            "--unified=100000".into(),
-        ];
+        "-c".into(),
+        "core.quotepath=false".into(),
+        "diff".into(),
+        "--no-color".into(),
+        base,
+        reference.into(),
+        "--unified=100000".into(),
+    ];
     tracked_args.push("--".into());
     tracked_args.push(file_path.clone());
     let tracked = git_output_owned(&root, &tracked_args)?;
@@ -3753,14 +3911,14 @@ pub fn load_stash_file_diff(
         return Ok(Vec::new());
     }
     let mut untracked_args = vec![
-            "-c".into(),
-            "core.quotepath=false".into(),
-            "show".into(),
-            "--format=".into(),
-            "--no-color".into(),
-            untracked,
-            "--unified=100000".into(),
-        ];
+        "-c".into(),
+        "core.quotepath=false".into(),
+        "show".into(),
+        "--format=".into(),
+        "--no-color".into(),
+        untracked,
+        "--unified=100000".into(),
+    ];
     untracked_args.push("--".into());
     untracked_args.push(file_path);
     let diff = git_output_owned(&root, &untracked_args)?;
@@ -3821,10 +3979,7 @@ pub fn stage_patch(repository_path: &str, patch: &str) -> Result<Vec<RepositoryF
         return Err("没有选择要暂存的修改".into());
     }
     if patch.contains("new file mode 100644") {
-        if let Some(path) = patch
-            .lines()
-            .find_map(|line| line.strip_prefix("+++ b/"))
-        {
+        if let Some(path) = patch.lines().find_map(|line| line.strip_prefix("+++ b/")) {
             if git_success(&root, &["ls-files", "--error-unmatch", "--", path]) {
                 patch = patch
                     .replace("new file mode 100644\n", "")
@@ -3889,7 +4044,10 @@ pub fn unstage_patch(repository_path: &str, patch: &str) -> Result<Vec<Repositor
     }
     let mut file_count = 0;
     for line in patch.lines() {
-        if let Some(path) = line.strip_prefix("+++ b/").or_else(|| line.strip_prefix("--- a/")) {
+        if let Some(path) = line
+            .strip_prefix("+++ b/")
+            .or_else(|| line.strip_prefix("--- a/"))
+        {
             validated_file_path(path)?;
             file_count += 1;
         }
@@ -3902,8 +4060,13 @@ pub fn unstage_patch(repository_path: &str, patch: &str) -> Result<Vec<Repositor
     if patch.contains("deleted file mode 100644\n") {
         if let Some(path) = patch.lines().find_map(|line| line.strip_prefix("--- a/")) {
             if let Ok(entry) = git_output(&root, &["ls-tree", "HEAD", "--", path]) {
-                if let Some(mode @ ("100644" | "100755" | "120000")) = entry.split_whitespace().next() {
-                    patch = patch.replace("deleted file mode 100644\n", &format!("deleted file mode {mode}\n"));
+                if let Some(mode @ ("100644" | "100755" | "120000")) =
+                    entry.split_whitespace().next()
+                {
+                    patch = patch.replace(
+                        "deleted file mode 100644\n",
+                        &format!("deleted file mode {mode}\n"),
+                    );
                 }
             }
         }
@@ -4256,7 +4419,10 @@ fn run_command_with_timeout(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                if cancel
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("Fetch 已取消".into());
@@ -4265,9 +4431,7 @@ fn run_command_with_timeout(
                     let _ = child.kill();
                     let _ = child.wait();
                     let seconds = timeout.map_or(0, |timeout| timeout.as_secs());
-                    return Err(format!(
-                        "后台 Fetch 超时（超过 {seconds} 秒）已被中止"
-                    ));
+                    return Err(format!("后台 Fetch 超时（超过 {seconds} 秒）已被中止"));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -4399,12 +4563,9 @@ fn conflict_worktree_text(root: &Path, file_path: &str) -> (String, bool) {
 /// 把解决结果真正纳入暂存区。Git 的 `checkout --ours/--theirs` 只改工作区、
 /// 不会消解索引里的 unmerged 记录，必须补一次 `git add`。
 fn stage_conflict_resolution(root: &Path, file_path: &str) -> Result<(), String> {
-    git_output_owned(
-        root,
-        &["add".into(), "--".into(), file_path.to_string()],
-    )
-    .map(|_| ())
-    .map_err(|error| format!("解决结果落暂存失败：{error}"))
+    git_output_owned(root, &["add".into(), "--".into(), file_path.to_string()])
+        .map(|_| ())
+        .map_err(|error| format!("解决结果落暂存失败：{error}"))
 }
 
 /// 去掉冲突段里的基线区（diff3 的 `|||||||` 段在"当前侧"之后，
@@ -4559,7 +4720,11 @@ pub fn resolve_conflict_file(
     match strategy {
         "current" | "incoming" => {
             let stage = if strategy == "current" { 2 } else { 3 };
-            let side_name = if strategy == "current" { "当前" } else { "对方" };
+            let side_name = if strategy == "current" {
+                "当前"
+            } else {
+                "对方"
+            };
             if gitlink {
                 // gitlink 不能用 `checkout --ours/--theirs` + `add`：那条路径不会移动子模块的
                 // 工作区指针，随后 `git add` 记录的是子模块当前 HEAD，会静默选到另一侧。
@@ -4644,7 +4809,9 @@ pub fn resolve_conflict_file(
             }
             let (_, worktree_binary) = conflict_worktree_text(&root, &file_path);
             if worktree_binary {
-                return Err("二进制文件不能按文本保存合并结果，请选择一侧或使用外部合并工具".into());
+                return Err(
+                    "二进制文件不能按文本保存合并结果，请选择一侧或使用外部合并工具".into(),
+                );
             }
             write_conflict_result(&root, &file_path, content)?;
             // 这是"标记已解决"真正落暂存的地方：结果里已经没有冲突标记才算解决完成。
@@ -4772,11 +4939,7 @@ pub fn continue_repository_operation(repository_path: &str) -> Result<(), String
         // 与 cherry_pick_repository_commit_with_mainline 同一原则：空拣选状态用
         // CHERRY_PICK_HEAD + 索引结构判定，不依赖 Git 错误文案的语言。
         Err(_) if operation.kind == "cherry-pick" && is_empty_cherry_pick_state(&root) => {
-            git_output_owned(
-                &root,
-                &["cherry-pick".into(), "--skip".into()],
-            )
-            .map(|_| ())
+            git_output_owned(&root, &["cherry-pick".into(), "--skip".into()]).map(|_| ())
         }
         // revert 被解决成空结果时同理：按 Git 语义跳过该还原并推进 sequencer 序列。
         Err(_) if operation.kind == "revert" && is_empty_revert_state(&root) => {
@@ -4863,33 +5026,6 @@ fn parse_file_history_entries(output: &str) -> Vec<FileHistoryEntry> {
         .collect()
 }
 
-/// 旧版单批文件历史（硬上限 200 条）。W3-3 起由
-/// `start_repository_file_history_stream` + `load_repository_file_history_next_page`
-/// 取代（无硬上限、可续取、可取消）；保留仅供尚未接线的旧命令注册过渡，
-/// 接线完成后应连同 commands.rs/lib.rs 的注册一起删除。
-pub fn load_file_history(
-    repository_path: &str,
-    file_path: &str,
-) -> Result<Vec<FileHistoryEntry>, String> {
-    let root = repository_root(repository_path)?;
-    let file_path = validated_file_path(file_path)?;
-    let args = vec![
-        "-c".into(),
-        "core.quotepath=false".into(),
-        "log".into(),
-        "--all".into(),
-        "--date-order".into(),
-        "--follow".into(),
-        "--max-count=200".into(),
-        "--date=iso-strict".into(),
-        "--pretty=format:%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1f%B%x1d"
-            .into(),
-        "--".into(),
-        file_path,
-    ];
-    Ok(parse_file_history_entries(&git_output_owned(&root, &args)?))
-}
-
 pub fn load_line_history(
     repository_path: &str,
     file_path: &str,
@@ -4944,24 +5080,24 @@ pub fn load_file_commit_diff(
         .map(ToString::to_string);
     let mut args = if let Some(parent) = parent {
         vec![
-                "-c".into(),
-                "core.quotepath=false".into(),
-                "diff".into(),
-                "--no-color".into(),
-                parent,
-                commit,
-                "--unified=100000".into(),
-            ]
+            "-c".into(),
+            "core.quotepath=false".into(),
+            "diff".into(),
+            "--no-color".into(),
+            parent,
+            commit,
+            "--unified=100000".into(),
+        ]
     } else {
         vec![
-                "-c".into(),
-                "core.quotepath=false".into(),
-                "show".into(),
-                "--format=".into(),
-                "--no-color".into(),
-                commit,
-                "--unified=100000".into(),
-            ]
+            "-c".into(),
+            "core.quotepath=false".into(),
+            "show".into(),
+            "--format=".into(),
+            "--no-color".into(),
+            commit,
+            "--unified=100000".into(),
+        ]
     };
     args.push("--".into());
     args.push(file_path);
@@ -5108,10 +5244,7 @@ mod tests {
         failing.arg("--no-such-flag");
         let output = run_command_with_timeout(failing, Some(Duration::from_secs(5)), None)
             .expect("快速退出的命令应正常返回");
-        assert!(
-            !output.status.success(),
-            "git --no-such-flag 应以非零退出"
-        );
+        assert!(!output.status.success(), "git --no-such-flag 应以非零退出");
         assert!(
             !String::from_utf8_lossy(&output.stderr).trim().is_empty(),
             "stderr 应被完整收集"
@@ -5130,7 +5263,6 @@ mod tests {
             .expect_err("已取消的命令应立即中止");
         assert!(error.contains("已取消"), "取消报错应可辨识：{error}");
     }
-
 
     /// .0 = 仓库目录，.1 = 本次用例独占的基目录（内含仓库及其同级派生目录，
     /// 例如 worktree 用例的 repository.linked-worktree），Drop 时整体删除避免堆积。
@@ -5228,7 +5360,8 @@ mod tests {
             git_output(path, &["config", key, value])
                 .map_err(|error| format!("git config {key}: {error}"))?;
         }
-        fs::write(path.join("README.md"), "first\n").map_err(|error| format!("write README: {error}"))?;
+        fs::write(path.join("README.md"), "first\n")
+            .map_err(|error| format!("write README: {error}"))?;
         git_output(path, &["add", "README.md"]).map_err(|error| format!("git add: {error}"))?;
         git_output(path, &["commit", "-m", "初始提交"])
             .map_err(|error| format!("git commit: {error}"))?;
@@ -5253,10 +5386,14 @@ mod tests {
             .expect("read current branch")
             .trim()
             .to_string();
-        git_output(&repository.0, &["checkout", "--detach"])
-            .expect("detach at local branch head");
+        git_output(&repository.0, &["checkout", "--detach"]).expect("detach at local branch head");
 
-        assert_eq!(read_repository(&path).expect("read detached repository").branch, branch);
+        assert_eq!(
+            read_repository(&path)
+                .expect("read detached repository")
+                .branch,
+            branch
+        );
     }
 
     #[test]
@@ -5265,15 +5402,13 @@ mod tests {
         let clean = repository_state_token(&repository.0.to_string_lossy())
             .expect("read clean repository token");
 
-        fs::write(repository.0.join("README.md"), "first\nsecond\n")
-            .expect("modify tracked file");
+        fs::write(repository.0.join("README.md"), "first\nsecond\n").expect("modify tracked file");
         let modified = repository_state_token(&repository.0.to_string_lossy())
             .expect("read modified repository token");
         assert_ne!(modified, clean);
 
         git_output(&repository.0, &["add", "README.md"]).expect("stage update");
-        git_output(&repository.0, &["commit", "-m", "second commit"])
-            .expect("commit update");
+        git_output(&repository.0, &["commit", "-m", "second commit"]).expect("commit update");
         let committed = repository_state_token(&repository.0.to_string_lossy())
             .expect("read committed repository token");
         assert_ne!(committed, modified);
@@ -5288,8 +5423,17 @@ mod tests {
         let rows = parse_unstaged_diff(&repository.0, "README.md", false)
             .expect("read whitespace-filtered diff");
 
-        assert!(rows.iter().all(|row| row.code.trim() != "first" || row.kind == "same"), "{:?}", rows.iter().map(|row| (&row.kind, &row.code)).collect::<Vec<_>>());
-        assert!(rows.iter().any(|row| row.code == "sec ond" && row.kind == "add"));
+        assert!(
+            rows.iter()
+                .all(|row| row.code.trim() != "first" || row.kind == "same"),
+            "{:?}",
+            rows.iter()
+                .map(|row| (&row.kind, &row.code))
+                .collect::<Vec<_>>()
+        );
+        assert!(rows
+            .iter()
+            .any(|row| row.code == "sec ond" && row.kind == "add"));
         assert!(parse_unstaged_diff(&repository.0, "README.md", true)
             .expect("read regular diff")
             .iter()
@@ -5305,8 +5449,11 @@ mod tests {
         git_output(&repository.0, &["add", "README.md"]).expect("stage patch context baseline");
         git_output(&repository.0, &["commit", "-m", "patch context baseline"])
             .expect("commit patch context baseline");
-        fs::write(repository.0.join("README.md"), "  first  \nsecond!\nthird\n")
-            .expect("modify whitespace and substantive content");
+        fs::write(
+            repository.0.join("README.md"),
+            "  first  \nsecond!\nthird\n",
+        )
+        .expect("modify whitespace and substantive content");
 
         let rows = parse_unstaged_diff(&repository.0, "README.md", false)
             .expect("read whitespace-filtered diff");
@@ -5320,15 +5467,18 @@ mod tests {
         let stage_patch_text = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n first\n-second\n+second!\n third\n";
         stage_patch(&path, stage_patch_text).expect("stage substantive line with old-side context");
         let restore_patch_text = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n   first  \n-second\n+second!\n third\n";
-        restore_patch(&path, restore_patch_text).expect("restore substantive line with new-side context");
+        restore_patch(&path, restore_patch_text)
+            .expect("restore substantive line with new-side context");
 
         assert_eq!(
             fs::read_to_string(repository.0.join("README.md")).expect("read restored file"),
             "  first  \nsecond\nthird\n"
         );
-        assert!(git_output(&repository.0, &["diff", "--cached", "--", "README.md"])
-            .expect("read staged diff")
-            .contains("+second!"));
+        assert!(
+            git_output(&repository.0, &["diff", "--cached", "--", "README.md"])
+                .expect("read staged diff")
+                .contains("+second!")
+        );
     }
 
     #[test]
@@ -5357,8 +5507,14 @@ mod tests {
         fs::write(repository.0.join("README.md"), "first!\nsecond\nlocal\n").unwrap();
         let patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n first!\n+second\n";
         unstage_patch(&path, patch).expect("unstage selected insertion");
-        assert_eq!(git_output(&repository.0, &["show", ":README.md"]).unwrap(), "first!\n");
-        assert_eq!(fs::read_to_string(repository.0.join("README.md")).unwrap(), "first!\nsecond\nlocal\n");
+        assert_eq!(
+            git_output(&repository.0, &["show", ":README.md"]).unwrap(),
+            "first!\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repository.0.join("README.md")).unwrap(),
+            "first!\nsecond\nlocal\n"
+        );
         assert!(unstage_patch(&path, "").is_err());
         assert!(unstage_patch(&path, "--- a/../outside\n+++ b/../outside\n").is_err());
     }
@@ -5373,8 +5529,13 @@ mod tests {
         git_output(&repository.0, &["add", "new.txt"]).unwrap();
         let patch = "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+new\n";
         unstage_patch(&path, patch).expect("unstage added file without HEAD");
-        assert!(git_output(&repository.0, &["ls-files", "--", "new.txt"]).unwrap().is_empty());
-        assert_eq!(fs::read_to_string(repository.0.join("new.txt")).unwrap(), "new\n");
+        assert!(git_output(&repository.0, &["ls-files", "--", "new.txt"])
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            fs::read_to_string(repository.0.join("new.txt")).unwrap(),
+            "new\n"
+        );
     }
 
     #[test]
@@ -5386,19 +5547,26 @@ mod tests {
         git_output(&repository.0, &["rm", "-f", "README.md"]).unwrap();
         let patch = "diff --git a/README.md b/README.md\ndeleted file mode 100644\n--- a/README.md\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-first\n";
         unstage_patch(&path, patch).expect("restore deleted executable to index");
-        let index_entry = git_output(&repository.0, &["ls-files", "--stage", "--", "README.md"]).unwrap();
+        let index_entry =
+            git_output(&repository.0, &["ls-files", "--stage", "--", "README.md"]).unwrap();
         assert!(index_entry.starts_with("100755 "), "{index_entry}");
         assert!(!repository.0.join("README.md").exists());
     }
 
     #[test]
     fn crlf_diff_rows_keep_patch_content_separate_from_display_text() {
-        let rows = parse_diff_text("@@ -1,3 +1,3 @@\n context\r\n-old\r\n+new\r\n tail\r\n", true);
+        let rows = parse_diff_text(
+            "@@ -1,3 +1,3 @@\n context\r\n-old\r\n+new\r\n tail\r\n",
+            true,
+        );
         assert_eq!(rows[0].old_code.as_deref(), Some("context\r"));
         assert_eq!(rows[1].old_code.as_deref(), Some("old\r"));
         assert_eq!(rows[2].new_code.as_deref(), Some("new\r"));
         assert_eq!(rows[2].code, "new");
-        let hidden = parse_diff_text("@@ -1,2 +1,2 @@\n-old\r\n-tail\r\n+new\r\n+  tail  \r\n", false);
+        let hidden = parse_diff_text(
+            "@@ -1,2 +1,2 @@\n-old\r\n-tail\r\n+new\r\n+  tail  \r\n",
+            false,
+        );
         assert_eq!(hidden[2].old_code.as_deref(), Some("tail\r"));
         assert_eq!(hidden[2].new_code.as_deref(), Some("  tail  \r"));
     }
@@ -5418,14 +5586,17 @@ mod tests {
         git_output(root, &["config", "core.autocrlf", "input"]).unwrap();
         fs::write(root.join("README.md"), after).unwrap();
         let rows = parse_unstaged_diff(root, "README.md", true).unwrap();
-        let body: String = rows.iter().map(|row| {
-            let (prefix, code) = match row.kind.as_str() {
-                "del" => ('-', row.old_code.as_ref().unwrap()),
-                "add" => ('+', row.new_code.as_ref().unwrap()),
-                _ => (' ', row.old_code.as_ref().unwrap()),
-            };
-            format!("{prefix}{code}\n")
-        }).collect();
+        let body: String = rows
+            .iter()
+            .map(|row| {
+                let (prefix, code) = match row.kind.as_str() {
+                    "del" => ('-', row.old_code.as_ref().unwrap()),
+                    "add" => ('+', row.new_code.as_ref().unwrap()),
+                    _ => (' ', row.old_code.as_ref().unwrap()),
+                };
+                format!("{prefix}{code}\n")
+            })
+            .collect();
         let patch = format!("diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n{body}");
         stage_patch(&path, &patch).expect("stage parsed CRLF block");
         assert_eq!(git_output(root, &["show", ":README.md"]).unwrap(), after);
@@ -5438,7 +5609,10 @@ mod tests {
 
     #[test]
     fn retains_missing_newline_markers_in_diff_rows() {
-        let rows = parse_diff_text("@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n", true);
+        let rows = parse_diff_text(
+            "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
+            true,
+        );
         assert!(rows[0].old_no_newline);
         assert!(rows[1].new_no_newline);
     }
@@ -5446,7 +5620,12 @@ mod tests {
     #[test]
     fn hidden_whitespace_context_keeps_replacements_in_file_order() {
         let rows = parse_diff_text("@@ -1,2 +1,2 @@\n-old\n-tail\n+new\n+  tail  \n", false);
-        assert_eq!(rows.iter().map(|row| (row.kind.as_str(), row.code.as_str())).collect::<Vec<_>>(), vec![("del", "old"), ("add", "new"), ("same", "  tail  ")]);
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.kind.as_str(), row.code.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("del", "old"), ("add", "new"), ("same", "  tail  ")]
+        );
     }
 
     #[test]
@@ -5459,8 +5638,7 @@ mod tests {
             .expect("read parent commit")
             .trim()
             .to_string();
-        git_output(&repository.0, &["commit", "-m", "第二次提交"])
-            .expect("create second commit");
+        git_output(&repository.0, &["commit", "-m", "第二次提交"]).expect("create second commit");
 
         let message = undo_last_commit(&path).expect("undo latest commit");
 
@@ -5487,8 +5665,7 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
         fs::write(repository.0.join("README.md"), "second\n").expect("write second commit");
         git_output(&repository.0, &["add", "README.md"]).expect("stage second commit");
-        git_output(&repository.0, &["commit", "-m", "第二次提交"])
-            .expect("create second commit");
+        git_output(&repository.0, &["commit", "-m", "第二次提交"]).expect("create second commit");
         fs::write(repository.0.join("README.md"), "second\nlocal\n")
             .expect("write existing worktree change");
 
@@ -5511,8 +5688,7 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
         fs::write(repository.0.join("README.md"), "second\n").expect("write second commit");
         git_output(&repository.0, &["add", "README.md"]).expect("stage second commit");
-        git_output(&repository.0, &["commit", "-m", "第二次提交"])
-            .expect("create second commit");
+        git_output(&repository.0, &["commit", "-m", "第二次提交"]).expect("create second commit");
         let reverted = git_output(&repository.0, &["rev-parse", "HEAD"])
             .expect("read reverted source")
             .trim()
@@ -5540,8 +5716,7 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
         fs::write(repository.0.join("README.md"), "second\n").expect("write revert target");
         git_output(&repository.0, &["add", "README.md"]).expect("stage revert target");
-        git_output(&repository.0, &["commit", "-m", "待还原提交"])
-            .expect("commit revert target");
+        git_output(&repository.0, &["commit", "-m", "待还原提交"]).expect("commit revert target");
         let target = git_output(&repository.0, &["rev-parse", "HEAD"])
             .expect("read revert target hash")
             .trim()
@@ -5682,40 +5857,46 @@ mod tests {
             .expect("read base branch")
             .trim()
             .to_string();
-        fs::write(repository.0.join("README.md"), "A\nB\nC\nD\nE\n")
-            .expect("write five-line base");
+        fs::write(repository.0.join("README.md"), "A\nB\nC\nD\nE\n").expect("write five-line base");
         git_output(&repository.0, &["commit", "-am", "五线基线"]).expect("commit five-line base");
         git_output(&repository.0, &["switch", "-c", "feat/mainline"])
             .expect("create feature branch");
         fs::write(repository.0.join("README.md"), "AFEAT\nB\nC\nD\nE\n")
             .expect("feature edits first line");
-        git_output(&repository.0, &["commit", "-am", "功能侧改动"])
-            .expect("commit feature edit");
+        git_output(&repository.0, &["commit", "-am", "功能侧改动"]).expect("commit feature edit");
         git_output(&repository.0, &["switch", &base_branch]).expect("switch back to base");
         fs::write(repository.0.join("README.md"), "A\nB\nC\nD\nEMAIN\n")
             .expect("main edits last line");
         git_output(&repository.0, &["commit", "-am", "主线侧改动"]).expect("commit main edit");
-        git_output(&repository.0, &["merge", "--no-edit", "-m", "合并功能", "feat/mainline"])
-            .expect("merge feature cleanly");
+        git_output(
+            &repository.0,
+            &["merge", "--no-edit", "-m", "合并功能", "feat/mainline"],
+        )
+        .expect("merge feature cleanly");
         let merge_hash = git_output(&repository.0, &["rev-parse", "HEAD"])
             .expect("read merge commit hash")
             .trim()
             .to_string();
         fs::write(repository.0.join("README.md"), "AFEAT\nB\nC\nD\nEMAIN\nF\n")
             .expect("append after merge");
-        git_output(&repository.0, &["commit", "-am", "合并之后的追加"])
-            .expect("commit append");
-        fs::write(repository.0.join("README.md"), "AFEAT2\nB\nC\nD\nEMAIN\nF\n")
-            .expect("rewrite merged line afterwards");
-        git_output(&repository.0, &["commit", "-am", "合并之后的改写"])
-            .expect("commit rewrite");
+        git_output(&repository.0, &["commit", "-am", "合并之后的追加"]).expect("commit append");
+        fs::write(
+            repository.0.join("README.md"),
+            "AFEAT2\nB\nC\nD\nEMAIN\nF\n",
+        )
+        .expect("rewrite merged line afterwards");
+        git_output(&repository.0, &["commit", "-am", "合并之后的改写"]).expect("commit rewrite");
 
-        revert_repository_commit(&path, &merge_hash, Some(1)).expect_err("merge revert should conflict");
+        revert_repository_commit(&path, &merge_hash, Some(1))
+            .expect_err("merge revert should conflict");
 
         let snapshot = read_repository(&path).expect("read merge revert conflict");
         let operation = snapshot.operation.expect("merge revert in progress");
         assert_eq!(operation.kind, "revert");
-        assert_eq!(operation.current_commit.as_deref(), Some(merge_hash.as_str()));
+        assert_eq!(
+            operation.current_commit.as_deref(),
+            Some(merge_hash.as_str())
+        );
         assert_eq!(operation.message.as_deref(), Some("Revert \"合并功能\""));
         assert_eq!(operation.conflicts, vec!["README.md"]);
 
@@ -5764,7 +5945,12 @@ mod tests {
         // 序列还原（先还原较新的 HEAD~1，再还原 HEAD~2）：首个还原与无关最新提交冲突。
         git_output_owned(
             &repository.0,
-            &["revert".into(), "--no-edit".into(), second.clone(), first.clone()],
+            &[
+                "revert".into(),
+                "--no-edit".into(),
+                second.clone(),
+                first.clone(),
+            ],
         )
         .expect_err("first revert of the sequence should conflict");
 
@@ -5781,7 +5967,8 @@ mod tests {
 
         // 解决首个还原：冲突三方是 base=two / ours=three / theirs=one，取 one
         // 让第二个还原（one→first）能干净应用，continue 自动推进 sequencer 收尾。
-        fs::write(repository.0.join("README.md"), "one\n").expect("resolve to the reverted content");
+        fs::write(repository.0.join("README.md"), "one\n")
+            .expect("resolve to the reverted content");
         stage_files(&path, &["README.md".into()], false).expect("stage sequence resolution");
         continue_repository_operation(&path).expect("continue the revert sequence");
 
@@ -5810,8 +5997,14 @@ mod tests {
         let error = revert_repository_commit(&path, &head, None)
             .expect_err("revert must refuse during the pending revert");
 
-        assert!(error.contains("revert"), "error should name the pending kind: {error}");
-        assert!(error.contains("冲突面板"), "error should point at the panel: {error}");
+        assert!(
+            error.contains("revert"),
+            "error should name the pending kind: {error}"
+        );
+        assert!(
+            error.contains("冲突面板"),
+            "error should point at the panel: {error}"
+        );
         // 冲突态本身不能被二次调用破坏。
         let snapshot = read_repository(&path).expect("re-read after refused revert");
         let operation = snapshot.operation.expect("still reverting");
@@ -5866,18 +6059,25 @@ mod tests {
             "feat: complete message\n\nIssue: BL-42\n# editor hint\n"
         );
         assert_eq!(
-            git_output(&repository.0, &["config", "--local", "--get", "commit.template"])
-                .expect("read local template setting")
-                .trim(),
+            git_output(
+                &repository.0,
+                &["config", "--local", "--get", "commit.template"]
+            )
+            .expect("read local template setting")
+            .trim(),
             template.path
         );
 
         let snapshot = clear_repository_commit_template(&path).expect("clear repository template");
+        assert!(git_output(
+            &repository.0,
+            &["config", "--local", "--get", "commit.template"]
+        )
+        .is_err());
         assert!(
-            git_output(&repository.0, &["config", "--local", "--get", "commit.template"])
-                .is_err()
+            snapshot.commit_template.is_none()
+                || snapshot.commit_template.unwrap().path != template.path
         );
-        assert!(snapshot.commit_template.is_none() || snapshot.commit_template.unwrap().path != template.path);
         assert!(!Path::new(&template.path).exists());
     }
 
@@ -5945,7 +6145,7 @@ mod tests {
             &["commit", "-m", "更新说明", "-m", "完整提交正文"],
         )
         .expect("commit history update");
-        let history = load_file_history(&path, "README.md").expect("load file history");
+        let history = drain_file_history(&path, "README.md");
         assert_eq!(history.len(), 2);
         assert!(history[0].message.contains("完整提交正文"));
         let stats = load_commit_stats(&path, &history[0].hash).expect("load commit stats");
@@ -5958,9 +6158,11 @@ mod tests {
         let root_files = load_commit_files(&path, &history[1].hash).expect("load root files");
         assert_eq!(root_files.len(), 1);
         assert_eq!(root_files[0].r#type, "A");
-        assert!(!load_file_commit_diff(&path, &history[0].hash, "README.md", true)
-            .expect("load historical file diff")
-            .is_empty());
+        assert!(
+            !load_file_commit_diff(&path, &history[0].hash, "README.md", true)
+                .expect("load historical file diff")
+                .is_empty()
+        );
         let blame = load_file_blame(&path, "README.md", None).expect("load file blame");
         assert_eq!(blame.len(), 2);
         let historical_blame = load_file_blame(&path, "README.md", Some(&history[1].hash))
@@ -5986,8 +6188,7 @@ mod tests {
         git_output(&repository.0, &["commit", "-m", "未合入文件修改"])
             .expect("commit unmerged file update");
         git_output(&repository.0, &["switch", &base_branch]).expect("return to base branch");
-        let all_ref_history =
-            load_file_history(&path, "README.md").expect("load history across refs");
+        let all_ref_history = drain_file_history(&path, "README.md");
         assert!(all_ref_history
             .iter()
             .any(|entry| entry.title == "未合入文件修改"));
@@ -6005,27 +6206,34 @@ mod tests {
     #[test]
     fn separates_staged_and_unstaged_diff_for_the_same_file() {
         let repository = test_repository();
-        fs::write(repository.0.join("README.md"), "first\nstaged\n")
-            .expect("write staged change");
+        fs::write(repository.0.join("README.md"), "first\nstaged\n").expect("write staged change");
         git_output(&repository.0, &["add", "README.md"]).expect("stage change");
         fs::write(repository.0.join("README.md"), "first\nstaged\nunstaged\n")
             .expect("write unstaged change");
 
         let staged = parse_staged_diff(&repository.0, "README.md", true).expect("read staged diff");
-        let unstaged = parse_unstaged_diff(&repository.0, "README.md", true).expect("read unstaged diff");
+        let unstaged =
+            parse_unstaged_diff(&repository.0, "README.md", true).expect("read unstaged diff");
 
-        assert!(staged.iter().any(|line| line.code == "staged" && line.kind == "add"));
-        assert!(!staged.iter().any(|line| line.code == "unstaged" && line.kind == "add"));
-        assert!(unstaged.iter().any(|line| line.code == "unstaged" && line.kind == "add"));
-        assert!(!unstaged.iter().any(|line| line.code == "staged" && line.kind == "add"));
+        assert!(staged
+            .iter()
+            .any(|line| line.code == "staged" && line.kind == "add"));
+        assert!(!staged
+            .iter()
+            .any(|line| line.code == "unstaged" && line.kind == "add"));
+        assert!(unstaged
+            .iter()
+            .any(|line| line.code == "unstaged" && line.kind == "add"));
+        assert!(!unstaged
+            .iter()
+            .any(|line| line.code == "staged" && line.kind == "add"));
     }
 
     #[test]
     fn stages_a_context_anchored_deletion_patch_at_the_original_location() {
         let repository = test_repository();
         let path = repository.0.to_string_lossy().to_string();
-        fs::write(repository.0.join("README.md"), "top\nremove\nbottom\n")
-            .expect("write baseline");
+        fs::write(repository.0.join("README.md"), "top\nremove\nbottom\n").expect("write baseline");
         git_output(&repository.0, &["add", "README.md"]).expect("stage baseline");
         git_output(&repository.0, &["commit", "-m", "baseline"]).expect("commit baseline");
         fs::write(repository.0.join("README.md"), "top\nbottom\n").expect("remove line");
@@ -6110,13 +6318,8 @@ mod tests {
 
         let submodule_path = repository.0.join("vendor/module");
         let snapshot = read_repository(&submodule_path.to_string_lossy()).expect("read submodule");
-        let expected_parent = display_path(
-            &repository
-                .0
-                .canonicalize()
-                .expect("canonical parent"),
-        )
-        .replace('\\', "/");
+        let expected_parent = display_path(&repository.0.canonicalize().expect("canonical parent"))
+            .replace('\\', "/");
         let actual_parent = snapshot
             .superproject_path
             .expect("submodule should expose its superproject");
@@ -6226,9 +6429,11 @@ mod tests {
         assert!(!load_stash_file_diff(&path, &reference, "README.md", true)
             .expect("load tracked stash diff")
             .is_empty());
-        assert!(!load_stash_file_diff(&path, &reference, "untracked.txt", true)
-            .expect("load untracked stash diff")
-            .is_empty());
+        assert!(
+            !load_stash_file_diff(&path, &reference, "untracked.txt", true)
+                .expect("load untracked stash diff")
+                .is_empty()
+        );
         apply_repository_stash(&path, &reference, false).expect("apply stash");
         assert!(fs::read_to_string(repository.0.join("README.md"))
             .expect("read applied stash")
@@ -6271,12 +6476,23 @@ mod tests {
         // 隔离是惰性初始化的（每个 git spawn 点前都会调用），单独跑本用例时它是进程里
         // 第一个碰 git 的线程，所以这里显式触发一次——不能依赖别的用例先跑过。
         isolate_test_git_environment();
-        let global_fixture = std::env::var("GIT_CONFIG_GLOBAL").expect("isolation sets GIT_CONFIG_GLOBAL");
-        let system_fixture = std::env::var("GIT_CONFIG_SYSTEM").expect("isolation sets GIT_CONFIG_SYSTEM");
-        assert!(Path::new(&global_fixture).is_file(), "global 夹具文件必须真实存在");
-        assert!(Path::new(&system_fixture).is_file(), "system 夹具文件必须真实存在");
+        let global_fixture =
+            std::env::var("GIT_CONFIG_GLOBAL").expect("isolation sets GIT_CONFIG_GLOBAL");
+        let system_fixture =
+            std::env::var("GIT_CONFIG_SYSTEM").expect("isolation sets GIT_CONFIG_SYSTEM");
         assert!(
-            fs::read_to_string(&system_fixture).expect("read system fixture").trim().is_empty(),
+            Path::new(&global_fixture).is_file(),
+            "global 夹具文件必须真实存在"
+        );
+        assert!(
+            Path::new(&system_fixture).is_file(),
+            "system 夹具文件必须真实存在"
+        );
+        assert!(
+            fs::read_to_string(&system_fixture)
+                .expect("read system fixture")
+                .trim()
+                .is_empty(),
             "system 夹具必须是空文件（屏蔽 /etc/gitconfig）"
         );
         assert!(
@@ -6299,14 +6515,25 @@ mod tests {
 
         // 1) 关键配置逐项钉死。
         assert_eq!(config("pull.rebase").as_deref(), Some("false"));
-        assert_eq!(config("merge.conflictstyle").as_deref(), Some(TEST_CONFLICT_STYLE));
+        assert_eq!(
+            config("merge.conflictstyle").as_deref(),
+            Some(TEST_CONFLICT_STYLE)
+        );
         assert_eq!(config("commit.gpgsign").as_deref(), Some("false"));
         assert_eq!(config("core.excludesfile").as_deref(), Some("/dev/null"));
         assert_eq!(config("core.autocrlf").as_deref(), Some("false"));
-        assert_eq!(config("init.defaultBranch").as_deref(), Some(TEST_DEFAULT_BRANCH));
+        assert_eq!(
+            config("init.defaultBranch").as_deref(),
+            Some(TEST_DEFAULT_BRANCH)
+        );
         assert_eq!(config("user.name").as_deref(), Some(TEST_GIT_USER_NAME));
         assert_eq!(config("user.email").as_deref(), Some(TEST_GIT_USER_EMAIL));
-        for leaked in ["commit.template", "core.pager", "interactive.difffilter", "credential.helper"] {
+        for leaked in [
+            "commit.template",
+            "core.pager",
+            "interactive.difffilter",
+            "credential.helper",
+        ] {
             assert!(
                 config(leaked).is_none(),
                 "{leaked} 不应从开发机全局配置泄漏进测试仓库"
@@ -6315,21 +6542,25 @@ mod tests {
 
         // 2) 全局作用域的每一行配置都必须来自夹具文件（origin 即证据），
         //    而不是开发机的 ~/.gitconfig 或 ~/.config/git/config。
-        let global_listing =
-            git_output(&repository.0, &["config", "--list", "--global", "--show-origin"])
-                .expect("list global scope with origins");
+        let global_listing = git_output(
+            &repository.0,
+            &["config", "--list", "--global", "--show-origin"],
+        )
+        .expect("list global scope with origins");
         for line in global_listing.lines() {
             let (origin, _) = line
                 .split_once('\t')
                 .unwrap_or_else(|| panic!("配置行应带 origin：{line}"));
-            let reported = origin
-                .strip_prefix("file:")
-                .unwrap_or(origin);
+            let reported = origin.strip_prefix("file:").unwrap_or(origin);
             // 逐字比较会因为 macOS 的 /var -> /private/var 符号链接失真，
             // 这里只关心「origin 是不是那个夹具文件」，所以两边都解析后比较。
             assert_eq!(
                 Path::new(reported).canonicalize().ok(),
-                Some(Path::new(&global_fixture).canonicalize().expect("fixture readable")),
+                Some(
+                    Path::new(&global_fixture)
+                        .canonicalize()
+                        .expect("fixture readable")
+                ),
                 "全局配置行应只来自夹具文件，实际 origin 异常：{line}"
             );
         }
@@ -6366,9 +6597,12 @@ mod tests {
         // 6) 行为级证据 d：冲突是两段式（无 diff3 的 ||||||| 基线段），
         //    这是冲突面板/解析类用例最容易被开发机配置打翻的一项。
         let (conflicted, _) = conflicted_repository();
-        let markers = fs::read_to_string(conflicted.0.join("README.md"))
-            .expect("read conflicted file");
-        assert!(markers.contains("<<<<<<<") && markers.contains("=======\n"), "应存在两段冲突标记：{markers}");
+        let markers =
+            fs::read_to_string(conflicted.0.join("README.md")).expect("read conflicted file");
+        assert!(
+            markers.contains("<<<<<<<") && markers.contains("=======\n"),
+            "应存在两段冲突标记：{markers}"
+        );
         assert!(
             !markers.contains("|||||||"),
             "开发机 merge.conflictstyle=diff3 泄漏会改变标记结构，冲突解析类断言会整体漂移：{markers}"
@@ -6480,12 +6714,15 @@ mod tests {
             .expect("create linked worktree");
         assert!(parse_worktrees(&repository.0)
             .iter()
-            .any(|item| normalized_path_key(Path::new(&item.path)) == normalized_path_key(&worktree_path) && item.branch.as_deref() == Some("feat/linked")));
+            .any(|item| normalized_path_key(Path::new(&item.path))
+                == normalized_path_key(&worktree_path)
+                && item.branch.as_deref() == Some("feat/linked")));
 
         set_repository_worktree_lock(&path, &worktree, true).expect("lock linked worktree");
         assert!(parse_worktrees(&repository.0)
             .iter()
-            .find(|item| normalized_path_key(Path::new(&item.path)) == normalized_path_key(&worktree_path))
+            .find(|item| normalized_path_key(Path::new(&item.path))
+                == normalized_path_key(&worktree_path))
             .and_then(|item| item.locked.as_ref())
             .is_some());
         set_repository_worktree_lock(&path, &worktree, false).expect("unlock linked worktree");
@@ -6519,8 +6756,7 @@ mod tests {
         git_output(&repository.0, &["config", "protocol.file.allow", "always"])
             .expect("allow local submodule update");
 
-        deinitialize_repository_submodule(&path, "vendor/module")
-            .expect("deinitialize submodule");
+        deinitialize_repository_submodule(&path, "vendor/module").expect("deinitialize submodule");
         assert_eq!(parse_submodules(&repository.0)[0].status, "uninitialized");
         initialize_repository_submodule(&path, "vendor/module").expect("initialize submodule");
         update_repository_submodule(&path, Some("vendor/module")).expect("update submodule");
@@ -6646,8 +6882,7 @@ mod tests {
             .expect("commit merge feature change");
 
         git_output(&repository.0, &["switch", &base_branch]).expect("switch base branch");
-        fs::write(repository.0.join("base-only.txt"), "from base\n")
-            .expect("write base-only file");
+        fs::write(repository.0.join("base-only.txt"), "from base\n").expect("write base-only file");
         git_output(&repository.0, &["add", "base-only.txt"]).expect("stage base-only file");
         git_output(&repository.0, &["commit", "-m", "base-only change"])
             .expect("commit base-only change");
@@ -6657,21 +6892,33 @@ mod tests {
             .to_string();
         git_output(
             &repository.0,
-            &["merge", "--no-ff", "feat/merge-pick", "-m", "create merge commit"],
+            &[
+                "merge",
+                "--no-ff",
+                "feat/merge-pick",
+                "-m",
+                "create merge commit",
+            ],
         )
         .expect("create merge commit");
         let merge_commit = git_output(&repository.0, &["rev-parse", "HEAD"])
             .expect("read merge commit")
             .trim()
             .to_string();
-        let parents = git_output(&repository.0, &["rev-list", "--parents", "-n", "1", &merge_commit])
-            .expect("read merge parents")
-            .split_whitespace()
-            .count();
+        let parents = git_output(
+            &repository.0,
+            &["rev-list", "--parents", "-n", "1", &merge_commit],
+        )
+        .expect("read merge parents")
+        .split_whitespace()
+        .count();
         assert_eq!(parents, 3);
 
-        git_output(&repository.0, &["branch", "cherry-pick-merge-target", &first_parent])
-            .expect("create cherry-pick target branch");
+        git_output(
+            &repository.0,
+            &["branch", "cherry-pick-merge-target", &first_parent],
+        )
+        .expect("create cherry-pick target branch");
         git_output(&repository.0, &["switch", "cherry-pick-merge-target"])
             .expect("switch cherry-pick target branch");
         assert!(cherry_pick_repository_commit(&path, &merge_commit).is_err());
@@ -6683,7 +6930,9 @@ mod tests {
                 .replace("\r\n", "\n"),
             "from feature\n"
         );
-        assert!(cherry_pick_repository_commit_with_mainline(&path, &merge_commit, Some(3)).is_err());
+        assert!(
+            cherry_pick_repository_commit_with_mainline(&path, &merge_commit, Some(3)).is_err()
+        );
     }
 
     #[test]
@@ -6786,12 +7035,12 @@ mod tests {
             .trim()
             .to_string();
         git_output(&repository.0, &["switch", &base_branch]).expect("switch base branch");
-        fs::write(repository.0.join("README.md"), "main version\n")
-            .expect("write main version");
+        fs::write(repository.0.join("README.md"), "main version\n").expect("write main version");
         git_output(&repository.0, &["commit", "-am", "main conflict"])
             .expect("commit main conflict");
 
-        cherry_pick_repository_commit(&path, &cherry_hash).expect_err("cherry-pick should conflict");
+        cherry_pick_repository_commit(&path, &cherry_hash)
+            .expect_err("cherry-pick should conflict");
         let snapshot = read_repository(&path).expect("read cherry-pick conflict state");
         assert!(snapshot.files.iter().any(|file| file.path == "README.md"));
         let operation = snapshot.operation.expect("cherry-pick operation");
@@ -6816,7 +7065,14 @@ mod tests {
         let submodule_path = submodule.0.to_string_lossy().to_string();
         git_output(
             &repository.0,
-            &["-c", "protocol.file.allow=always", "submodule", "add", &submodule_path, "apps/planning"],
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                &submodule_path,
+                "apps/planning",
+            ],
         )
         .expect("add submodule");
         let checkout = repository.0.join("apps/planning");
@@ -6839,8 +7095,7 @@ mod tests {
             .to_string();
         git_output(&checkout, &["fetch", "origin"]).expect("fetch feature submodule commit");
         git_output(&checkout, &["checkout", &feature_pointer]).expect("checkout feature pointer");
-        git_output(&repository.0, &["add", "apps/planning"])
-            .expect("stage feature pointer");
+        git_output(&repository.0, &["add", "apps/planning"]).expect("stage feature pointer");
         git_output(&repository.0, &["commit", "-m", "update feature planning"])
             .expect("commit feature pointer");
         let cherry_hash = git_output(&repository.0, &["rev-parse", "HEAD"])
@@ -6849,8 +7104,11 @@ mod tests {
             .to_string();
 
         git_output(&repository.0, &["switch", &base_branch]).expect("switch current branch");
-        git_output(&submodule.0, &["switch", "-c", "current-planning", &initial])
-            .expect("create divergent current submodule branch");
+        git_output(
+            &submodule.0,
+            &["switch", "-c", "current-planning", &initial],
+        )
+        .expect("create divergent current submodule branch");
         fs::write(submodule.0.join("current.txt"), "current\n")
             .expect("write current submodule change");
         git_output(&submodule.0, &["add", "current.txt"]).expect("stage current submodule change");
@@ -6862,19 +7120,25 @@ mod tests {
             .to_string();
         git_output(&checkout, &["fetch", "origin"]).expect("fetch current submodule commit");
         git_output(&checkout, &["checkout", &current_pointer]).expect("checkout current pointer");
-        git_output(&repository.0, &["add", "apps/planning"])
-            .expect("stage current pointer");
+        git_output(&repository.0, &["add", "apps/planning"]).expect("stage current pointer");
         git_output(&repository.0, &["commit", "-m", "update current planning"])
             .expect("commit current pointer");
 
-        cherry_pick_repository_commit(&path, &cherry_hash).expect_err("cherry-pick should conflict");
+        cherry_pick_repository_commit(&path, &cherry_hash)
+            .expect_err("cherry-pick should conflict");
 
         assert!(!unresolved_paths(&repository.0)
             .iter()
             .any(|conflict| conflict == "apps/planning"));
-        let stage = git_output(&repository.0, &["ls-files", "--stage", "--", "apps/planning"])
-            .expect("read staged current pointer");
-        assert_eq!(stage.trim(), format!("160000 {current_pointer} 0\tapps/planning"));
+        let stage = git_output(
+            &repository.0,
+            &["ls-files", "--stage", "--", "apps/planning"],
+        )
+        .expect("read staged current pointer");
+        assert_eq!(
+            stage.trim(),
+            format!("160000 {current_pointer} 0\tapps/planning")
+        );
     }
 
     #[test]
@@ -6890,8 +7154,7 @@ mod tests {
             .expect("create merge branch");
         fs::write(repository.0.join("merged.txt"), "merged\n").expect("write merged file");
         git_output(&repository.0, &["add", "merged.txt"]).expect("add merged file");
-        git_output(&repository.0, &["commit", "-m", "新增合并文件"])
-            .expect("commit merged file");
+        git_output(&repository.0, &["commit", "-m", "新增合并文件"]).expect("commit merged file");
         git_output(&repository.0, &["switch", &base_branch]).expect("switch base branch");
 
         fs::write(repository.0.join("README.md"), "local change\n")
@@ -6923,8 +7186,7 @@ mod tests {
             .trim()
             .to_string();
 
-        git_output(&submodule.0, &["switch", "-c", "left"])
-            .expect("create left source branch");
+        git_output(&submodule.0, &["switch", "-c", "left"]).expect("create left source branch");
         fs::write(submodule.0.join("left.txt"), "left\n").expect("write left source change");
         git_output(&submodule.0, &["add", "left.txt"]).expect("stage left source change");
         git_output(&submodule.0, &["commit", "-m", "left source commit"])
@@ -6982,10 +7244,17 @@ mod tests {
             .expect("gitlink-only merge should complete automatically");
 
         let snapshot = read_repository(&path).expect("read completed gitlink merge");
-        assert!(snapshot.operation.is_none(), "merge operation should be complete");
+        assert!(
+            snapshot.operation.is_none(),
+            "merge operation should be complete"
+        );
         let parents = git_output(&repository.0, &["rev-list", "--parents", "-n", "1", "HEAD"])
             .expect("read merge parents");
-        assert_eq!(parents.split_whitespace().count(), 3, "HEAD must be a merge commit");
+        assert_eq!(
+            parents.split_whitespace().count(),
+            3,
+            "HEAD must be a merge commit"
+        );
 
         assert!(
             unresolved_paths(&repository.0)
@@ -6993,8 +7262,11 @@ mod tests {
                 .all(|conflict| conflict != "vendor/module"),
             "gitlink conflict should be staged automatically"
         );
-        let stage = git_output(&repository.0, &["ls-files", "--stage", "--", "vendor/module"])
-            .expect("read staged gitlink");
+        let stage = git_output(
+            &repository.0,
+            &["ls-files", "--stage", "--", "vendor/module"],
+        )
+        .expect("read staged gitlink");
         assert_eq!(
             stage.trim(),
             format!("160000 {right_gitlink} 0\tvendor/module"),
@@ -7403,9 +7675,11 @@ mod tests {
         // 阶段性保存不能碰索引：`--diff-filter=U` 仍要报出这个 unmerged 记录，
         // 且三个 stage 都还在。注意 `git diff --cached --name-only` 不带 filter 时
         // unmerged 文件同样会出现，用它判断"是否已落暂存"是错的。
-        let unmerged =
-            git_output(&repository.0, &["diff", "--cached", "--name-only", "--diff-filter=U"])
-                .expect("read unmerged index entries");
+        let unmerged = git_output(
+            &repository.0,
+            &["diff", "--cached", "--name-only", "--diff-filter=U"],
+        )
+        .expect("read unmerged index entries");
         assert!(unmerged.lines().any(|line| line == "README.md"));
         assert_eq!(
             git_output(&repository.0, &["ls-files", "-u", "--", "README.md"])
@@ -7451,15 +7725,13 @@ mod tests {
             unresolved_paths(&repository.0).is_empty(),
             "选侧之后必须真正落暂存，否则继续合并仍会被判定为未解决"
         );
-        assert!(
-            git_output(
-                &repository.0,
-                &["diff", "--cached", "--name-only", "--diff-filter=U"],
-            )
-            .expect("read unmerged index entries")
-            .lines()
-            .all(|line| line != "README.md")
-        );
+        assert!(git_output(
+            &repository.0,
+            &["diff", "--cached", "--name-only", "--diff-filter=U"],
+        )
+        .expect("read unmerged index entries")
+        .lines()
+        .all(|line| line != "README.md"));
         assert_eq!(
             fs::read_to_string(repository.0.join("README.md")).expect("read chosen file"),
             "main\n"
@@ -7472,8 +7744,11 @@ mod tests {
 
         // 回到合并前重新造一次冲突，验证"采用对方"落暂存的就是对方侧内容。
         git_output(&repository.0, &["reset", "--hard", "HEAD~1"]).expect("reset before the merge");
-        git_output(&repository.0, &["merge", "--no-edit", "--", "feat/conflict"])
-            .expect_err("merge should conflict again");
+        git_output(
+            &repository.0,
+            &["merge", "--no-edit", "--", "feat/conflict"],
+        )
+        .expect_err("merge should conflict again");
         assert_eq!(unresolved_paths(&repository.0), vec!["README.md"]);
         resolve_conflict_file(&path, "README.md", "incoming", None).expect("choose their side");
         assert!(unresolved_paths(&repository.0).is_empty());
@@ -7483,8 +7758,11 @@ mod tests {
         );
 
         git_output(&repository.0, &["merge", "--abort"]).expect("abort to test keeping both");
-        git_output(&repository.0, &["merge", "--no-edit", "--", "feat/conflict"])
-            .expect_err("merge should conflict once more");
+        git_output(
+            &repository.0,
+            &["merge", "--no-edit", "--", "feat/conflict"],
+        )
+        .expect_err("merge should conflict once more");
         resolve_conflict_file(&path, "README.md", "both", None).expect("keep both sides");
         assert!(
             unresolved_paths(&repository.0).is_empty(),
@@ -7534,12 +7812,10 @@ mod tests {
         git_output(&repository.0, &["switch", "-c", "feat/removes"])
             .expect("create removing branch");
         fs::remove_file(repository.0.join("README.md")).expect("delete readme");
-        git_output(&repository.0, &["commit", "-am", "删除说明文件"])
-            .expect("commit deletion");
+        git_output(&repository.0, &["commit", "-am", "删除说明文件"]).expect("commit deletion");
         git_output(&repository.0, &["switch", &base_branch]).expect("switch base branch");
         fs::write(repository.0.join("README.md"), "main\n").expect("modify readme");
-        git_output(&repository.0, &["commit", "-am", "修改说明文件"])
-            .expect("commit modification");
+        git_output(&repository.0, &["commit", "-am", "修改说明文件"]).expect("commit modification");
         merge_repository_reference(&path, "feat/removes").expect_err("merge should conflict");
         assert_eq!(unresolved_paths(&repository.0), vec!["README.md"]);
 
@@ -7549,7 +7825,8 @@ mod tests {
         assert!(error.contains("删除文件"), "{error}");
         assert_eq!(unresolved_paths(&repository.0), vec!["README.md"]);
 
-        resolve_conflict_file(&path, "README.md", "delete", None).expect("delete the conflicted file");
+        resolve_conflict_file(&path, "README.md", "delete", None)
+            .expect("delete the conflicted file");
         assert!(unresolved_paths(&repository.0).is_empty());
     }
 
@@ -7562,8 +7839,7 @@ mod tests {
             .to_string();
         fs::write(repository.0.join("image.bin"), b"BASE\x00\x00".as_slice()).expect("base binary");
         git_output(&repository.0, &["add", "image.bin"]).expect("add base binary");
-        git_output(&repository.0, &["commit", "-m", "加入二进制文件"])
-            .expect("commit base binary");
+        git_output(&repository.0, &["commit", "-m", "加入二进制文件"]).expect("commit base binary");
 
         git_output(&repository.0, &["switch", "-c", "feat/binary"]).expect("create binary branch");
         fs::write(repository.0.join("image.bin"), b"THEIRS\x00\x00".as_slice())
@@ -7572,8 +7848,7 @@ mod tests {
             .expect("commit their binary");
         git_output(&repository.0, &["switch", &base_branch]).expect("switch base branch");
         fs::write(repository.0.join("image.bin"), b"OURS\x00\x00".as_slice()).expect("our binary");
-        git_output(&repository.0, &["commit", "-am", "当前二进制改动"])
-            .expect("commit our binary");
+        git_output(&repository.0, &["commit", "-am", "当前二进制改动"]).expect("commit our binary");
         merge_repository_reference(&path, "feat/binary").expect_err("binary merge should conflict");
         (repository, path)
     }
@@ -7602,8 +7877,7 @@ mod tests {
             b"OURS\x00\x00".as_slice()
         );
 
-        resolve_conflict_file(&path, "image.bin", "current", None)
-            .expect("二进制按当前侧解决");
+        resolve_conflict_file(&path, "image.bin", "current", None).expect("二进制按当前侧解决");
         assert!(unresolved_paths(&repository.0).is_empty());
         assert_eq!(
             fs::read(repository.0.join("image.bin")).expect("read resolved binary"),
@@ -7622,13 +7896,13 @@ mod tests {
             .to_string();
         let submodule = TestRepository::standalone(repository.scratch_dir("gitlink-conflict"));
         git_output(&submodule.0, &["init"]).expect("init submodule");
-        git_output(&submodule.0, &["config", "user.name", TEST_GIT_USER_NAME]).expect("submodule user");
+        git_output(&submodule.0, &["config", "user.name", TEST_GIT_USER_NAME])
+            .expect("submodule user");
         git_output(&submodule.0, &["config", "user.email", TEST_GIT_USER_EMAIL])
             .expect("submodule email");
         fs::write(submodule.0.join("plan.md"), "base\n").expect("write submodule base");
         git_output(&submodule.0, &["add", "plan.md"]).expect("stage submodule base");
-        git_output(&submodule.0, &["commit", "-m", "子模组基线"])
-            .expect("commit submodule base");
+        git_output(&submodule.0, &["commit", "-m", "子模组基线"]).expect("commit submodule base");
         let initial = git_output(&submodule.0, &["rev-parse", "HEAD"])
             .expect("read submodule base hash")
             .trim()
@@ -7653,7 +7927,8 @@ mod tests {
         git_output(&repository.0, &["commit", "-m", "加入子模组"])
             .expect("commit initial submodule");
 
-        git_output(&repository.0, &["switch", "-c", "feat/gitlink"]).expect("create gitlink branch");
+        git_output(&repository.0, &["switch", "-c", "feat/gitlink"])
+            .expect("create gitlink branch");
         fs::write(submodule.0.join("theirs.md"), "theirs\n").expect("write their submodule file");
         git_output(&submodule.0, &["add", "theirs.md"]).expect("stage their submodule file");
         git_output(&submodule.0, &["commit", "-m", "对方子模组提交"])
@@ -7684,8 +7959,7 @@ mod tests {
         git_output(&checkout, &["fetch", "origin"]).expect("fetch our submodule pointer");
         git_output(&checkout, &["checkout", &our_pointer]).expect("checkout our pointer");
         git_output(&repository.0, &["add", "apps/planning"]).expect("stage our pointer");
-        git_output(&repository.0, &["commit", "-m", "当前更新子模组"])
-            .expect("commit our pointer");
+        git_output(&repository.0, &["commit", "-m", "当前更新子模组"]).expect("commit our pointer");
 
         // 这里绕开 merge_repository_reference：它在发现只剩 gitlink 冲突时会按产品策略
         // 自动用当前引用解掉（见 merge_automatically_stages_gitlink_conflicts_... 用例），
@@ -7711,18 +7985,30 @@ mod tests {
         resolve_conflict_file(&path, "apps/planning", "incoming", None)
             .expect("choose their submodule reference");
         assert!(unresolved_paths(&repository.0).is_empty());
-        let stage = git_output(&repository.0, &["ls-files", "--stage", "--", "apps/planning"])
-            .expect("read staged gitlink");
-        assert_eq!(stage.trim(), format!("160000 {their_pointer} 0\tapps/planning"));
+        let stage = git_output(
+            &repository.0,
+            &["ls-files", "--stage", "--", "apps/planning"],
+        )
+        .expect("read staged gitlink");
+        assert_eq!(
+            stage.trim(),
+            format!("160000 {their_pointer} 0\tapps/planning")
+        );
 
         git_output(&repository.0, &["merge", "--abort"]).expect("abort to test the other side");
         git_output(&repository.0, &["merge", "--no-edit", "--", "feat/gitlink"])
             .expect_err("gitlink merge should conflict again");
         resolve_conflict_file(&path, "apps/planning", "current", None)
             .expect("choose our submodule reference");
-        let stage = git_output(&repository.0, &["ls-files", "--stage", "--", "apps/planning"])
-            .expect("read staged gitlink");
-        assert_eq!(stage.trim(), format!("160000 {our_pointer} 0\tapps/planning"));
+        let stage = git_output(
+            &repository.0,
+            &["ls-files", "--stage", "--", "apps/planning"],
+        )
+        .expect("read staged gitlink");
+        assert_eq!(
+            stage.trim(),
+            format!("160000 {our_pointer} 0\tapps/planning")
+        );
     }
 
     #[test]
@@ -7731,7 +8017,8 @@ mod tests {
         git_output(&repository.0, &["merge", "--abort"]).expect("abort diff3 merge");
         git_output(&repository.0, &["config", "merge.conflictStyle", "zdiff3"])
             .expect("switch to zdiff3");
-        merge_repository_reference(&path, "feat/conflict").expect_err("zdiff3 merge should conflict");
+        merge_repository_reference(&path, "feat/conflict")
+            .expect_err("zdiff3 merge should conflict");
         let conflict = load_conflict_file(&path, "README.md").expect("load zdiff3 conflict");
         assert!(
             conflict.result.contains("|||||||"),
@@ -7747,7 +8034,8 @@ mod tests {
         git_output(&repository.0, &["merge", "--abort"]).expect("abort zdiff3 merge");
         git_output(&repository.0, &["config", "merge.conflictStyle", "diff3"])
             .expect("switch to diff3");
-        merge_repository_reference(&path, "feat/conflict").expect_err("diff3 merge should conflict");
+        merge_repository_reference(&path, "feat/conflict")
+            .expect_err("diff3 merge should conflict");
         let resolved = resolve_conflict_block(&path, "README.md", 0, "incoming")
             .expect("resolve diff3 block with incoming side");
         assert_eq!(resolved.replace("\r\n", "\n"), "feature\n");
@@ -7776,7 +8064,8 @@ mod tests {
 
         let peer = TestRepository::standalone(repository.scratch_dir("peer"));
         let peer_path = peer.0.to_string_lossy().to_string();
-        git_output(&std::env::temp_dir(), &["clone", &remote_path, &peer_path]).expect("clone peer");
+        git_output(&std::env::temp_dir(), &["clone", &remote_path, &peer_path])
+            .expect("clone peer");
         git_output(&peer.0, &["config", "user.name", "Branchline Peer"]).expect("peer user name");
         git_output(&peer.0, &["config", "user.email", "peer@example.com"])
             .expect("peer user email");
@@ -7793,7 +8082,11 @@ mod tests {
 
         let parents = git_output(&repository.0, &["rev-list", "--parents", "-n", "1", "HEAD"])
             .expect("read rebased parents");
-        assert_eq!(parents.split_whitespace().count(), 2, "rebase must not merge");
+        assert_eq!(
+            parents.split_whitespace().count(),
+            2,
+            "rebase must not merge"
+        );
         let history = git_output(&repository.0, &["log", "--pretty=%s"]).expect("read history");
         let titles: Vec<&str> = history.lines().take(3).collect();
         assert_eq!(titles, vec!["本地提交", "远程更新", "初始提交"]);
@@ -8181,11 +8474,26 @@ mod tests {
         let path = repository.0.as_path();
         let base = current_branch(path);
         for round in 0..5 {
-            stream_commit_file(path, "main.txt", &format!("main {round}\n"), &format!("主线第 {round} 步"));
+            stream_commit_file(
+                path,
+                "main.txt",
+                &format!("main {round}\n"),
+                &format!("主线第 {round} 步"),
+            );
             let feature = format!("feature/{round}");
             git_output(path, &["checkout", "-b", feature.as_str()]).expect("create feature branch");
-            stream_commit_file(path, "feature.txt", &format!("f{round} a\n"), &format!("{feature} 第一步"));
-            stream_commit_file(path, "feature.txt", &format!("f{round} b\n"), &format!("{feature} 第二步"));
+            stream_commit_file(
+                path,
+                "feature.txt",
+                &format!("f{round} a\n"),
+                &format!("{feature} 第一步"),
+            );
+            stream_commit_file(
+                path,
+                "feature.txt",
+                &format!("f{round} b\n"),
+                &format!("{feature} 第二步"),
+            );
             git_output(path, &["checkout", base.as_str()]).expect("back to base branch");
             git_output(path, &["merge", "--no-ff", "--no-edit", feature.as_str()])
                 .expect("merge feature branch");
@@ -8216,8 +8524,11 @@ mod tests {
     }
 
     fn drain_file_stream(first: RepositoryHistoryPage) -> Vec<String> {
-        let mut hashes: Vec<String> =
-            first.entries.iter().map(|entry| entry.hash.clone()).collect();
+        let mut hashes: Vec<String> = first
+            .entries
+            .iter()
+            .map(|entry| entry.hash.clone())
+            .collect();
         let mut page = first;
         while page.has_more {
             page = load_repository_file_history_next_page(&page.session_id, Some(5))
@@ -8246,10 +8557,20 @@ mod tests {
             .map(|commit| commit.full_hash.clone())
             .collect();
         let actual: Vec<String> = streamed.iter().map(|row| row.0.clone()).collect();
-        assert!(actual.len() >= 20, "fixture too small to prove paging: {actual:?}");
-        assert_eq!(actual, expected, "pages must reproduce the full log order exactly");
+        assert!(
+            actual.len() >= 20,
+            "fixture too small to prove paging: {actual:?}"
+        );
+        assert_eq!(
+            actual, expected,
+            "pages must reproduce the full log order exactly"
+        );
         let unique: HashSet<&String> = actual.iter().collect();
-        assert_eq!(unique.len(), actual.len(), "no duplicated commit across pages");
+        assert_eq!(
+            unique.len(),
+            actual.len(),
+            "no duplicated commit across pages"
+        );
     }
 
     #[test]
@@ -8289,8 +8610,15 @@ mod tests {
             .to_string();
         let all = drain_graph_stream(page);
         let hashes: Vec<String> = all.iter().map(|row| row.0.clone()).collect();
-        assert!(!hashes.contains(&late_head), "new commits must not leak into the snapshot");
-        assert_eq!(&hashes[..4], head_snapshot.as_slice(), "already-emitted prefix must stay identical");
+        assert!(
+            !hashes.contains(&late_head),
+            "new commits must not leak into the snapshot"
+        );
+        assert_eq!(
+            &hashes[..4],
+            head_snapshot.as_slice(),
+            "already-emitted prefix must stay identical"
+        );
         let unique: HashSet<&String> = hashes.iter().collect();
         assert_eq!(unique.len(), hashes.len());
     }
@@ -8304,7 +8632,11 @@ mod tests {
         let session_id = page.session_id.clone();
         let pid = {
             let registry = history_streams().lock().expect("registry lock");
-            registry.get(&session_id).expect("session present").child.id()
+            registry
+                .get(&session_id)
+                .expect("session present")
+                .child
+                .id()
         };
         assert!(cancel_repository_history_stream(&session_id));
         // kill -0 成功意味着进程仍存在（含僵尸态）；必须已被 wait 回收。
@@ -8313,8 +8645,14 @@ mod tests {
             .output()
             .map(|output| output.status.success())
             .unwrap_or(false);
-        assert!(!alive, "cancelled stream must not leave a running or zombie git process");
-        assert!(!cancel_repository_history_stream(&session_id), "second cancel is a no-op");
+        assert!(
+            !alive,
+            "cancelled stream must not leave a running or zombie git process"
+        );
+        assert!(
+            !cancel_repository_history_stream(&session_id),
+            "second cancel is a no-op"
+        );
         assert!(
             load_repository_history_next_page(&session_id, None).is_err(),
             "reading a cancelled session must fail explicitly"
@@ -8345,7 +8683,10 @@ mod tests {
             start_repository_file_history_stream(&path, "main.txt", Some(2)).expect("file stream");
         assert_eq!(graph.has_more, true);
         let cancelled = cancel_repository_history(&path);
-        assert!(cancelled >= 2, "both sessions must be cancelled, got {cancelled}");
+        assert!(
+            cancelled >= 2,
+            "both sessions must be cancelled, got {cancelled}"
+        );
         assert!(load_repository_history_next_page(&graph.session_id, None).is_err());
         assert!(load_repository_file_history_next_page(&file.session_id, None).is_err());
     }
@@ -8372,16 +8713,23 @@ mod tests {
                 &format!("重命名后 {index}"),
             );
         }
-        let first =
-            start_repository_file_history_stream(&path, "new-name.txt", Some(5)).expect("file stream");
+        let first = start_repository_file_history_stream(&path, "new-name.txt", Some(5))
+            .expect("file stream");
         assert_eq!(first.kind, "file");
         let hashes = drain_file_stream(first);
         // 去硬上限契约：全量覆盖、无重复、跨重命名（--follow 语义保留）。
         let expected: Vec<String> = git_output(
             &repository.0,
             &[
-                "-c", "core.quotepath=false", "log", "--all", "--date-order", "--follow",
-                "--format=%H", "--", "new-name.txt",
+                "-c",
+                "core.quotepath=false",
+                "log",
+                "--all",
+                "--date-order",
+                "--follow",
+                "--format=%H",
+                "--",
+                "new-name.txt",
             ],
         )
         .expect("baseline follow log")
@@ -8390,16 +8738,27 @@ mod tests {
         .filter(|line| !line.is_empty())
         .map(ToString::to_string)
         .collect();
-        assert_eq!(hashes, expected, "file history pages must equal the full --follow log");
-        assert_eq!(hashes.len(), 25, "25 commits touch this file across the rename");
+        assert_eq!(
+            hashes, expected,
+            "file history pages must equal the full --follow log"
+        );
+        assert_eq!(
+            hashes.len(),
+            25,
+            "25 commits touch this file across the rename"
+        );
         let unique: HashSet<&String> = hashes.iter().collect();
         assert_eq!(unique.len(), hashes.len());
         let mut probe =
             start_repository_file_history_stream(&path, "new-name.txt", Some(5)).expect("probe");
-        let mut titles: Vec<String> =
-            probe.entries.iter().map(|entry| entry.title.clone()).collect();
+        let mut titles: Vec<String> = probe
+            .entries
+            .iter()
+            .map(|entry| entry.title.clone())
+            .collect();
         while probe.has_more {
-            probe = load_repository_file_history_next_page(&probe.session_id, Some(5)).expect("cont");
+            probe =
+                load_repository_file_history_next_page(&probe.session_id, Some(5)).expect("cont");
             titles.extend(probe.entries.iter().map(|entry| entry.title.clone()));
         }
         assert!(titles.iter().any(|title| title.contains("重命名前 11")));
@@ -8414,23 +8773,46 @@ mod tests {
         git_output(&repository.0, &["add", "trace.txt"]).expect("stage");
         git_output(&repository.0, &["commit", "-m", "引入 trace.txt"]).expect("commit");
         for index in 1..=20 {
-            fs::write(repository.0.join("trace.txt"), format!("v{index}\nsecond\n")).expect("edit line 1");
-            git_output(&repository.0, &["commit", "-am", &format!("修改第 1 行 {index}")]).expect("commit edit");
+            fs::write(
+                repository.0.join("trace.txt"),
+                format!("v{index}\nsecond\n"),
+            )
+            .expect("edit line 1");
+            git_output(
+                &repository.0,
+                &["commit", "-am", &format!("修改第 1 行 {index}")],
+            )
+            .expect("commit edit");
         }
-        let mut page =
-            start_repository_line_history_stream(&path, "trace.txt", 1, None, Some(6)).expect("line stream");
+        let mut page = start_repository_line_history_stream(&path, "trace.txt", 1, None, Some(6))
+            .expect("line stream");
         assert_eq!(page.kind, "line");
-        let mut hashes = page.entries.iter().map(|entry| entry.hash.clone()).collect::<Vec<_>>();
+        let mut hashes = page
+            .entries
+            .iter()
+            .map(|entry| entry.hash.clone())
+            .collect::<Vec<_>>();
         let mut rounds = 1;
         while page.has_more {
             page = load_repository_line_history_next_page(&page.session_id, Some(6)).expect("cont");
             hashes.extend(page.entries.iter().map(|entry| entry.hash.clone()));
             rounds += 1;
         }
-        assert!(rounds >= 4, "21+ line-history commits must span at least 4 pages of 6");
+        assert!(
+            rounds >= 4,
+            "21+ line-history commits must span at least 4 pages of 6"
+        );
         let unique: HashSet<&String> = hashes.iter().collect();
-        assert_eq!(unique.len(), hashes.len(), "line history pages must not repeat commits");
-        assert!(hashes.len() >= 20, "expected >=20 commits touching line 1, got {}", hashes.len());
+        assert_eq!(
+            unique.len(),
+            hashes.len(),
+            "line history pages must not repeat commits"
+        );
+        assert!(
+            hashes.len() >= 20,
+            "expected >=20 commits touching line 1, got {}",
+            hashes.len()
+        );
     }
 
     #[test]
@@ -8439,7 +8821,8 @@ mod tests {
         let path = repository.0.to_string_lossy().to_string();
         let huge = "长正文测试。".repeat(2_000); // 12000 字符 > 4000 预算
         fs::write(repository.0.join("MSG.txt"), &huge).expect("write message file");
-        git_output(&repository.0, &["commit", "--allow-empty", "-F", "MSG.txt"]).expect("huge commit");
+        git_output(&repository.0, &["commit", "--allow-empty", "-F", "MSG.txt"])
+            .expect("huge commit");
         let page = start_repository_history_stream(&path, Some(50)).expect("graph stream");
         assert!(page.truncated, "oversized body must be flagged explicitly");
         assert!(page.notice.as_deref().unwrap_or_default().contains("截断"));
@@ -8449,7 +8832,10 @@ mod tests {
             .map(|commit| commit.message.chars().count())
             .max()
             .unwrap_or_default();
-        assert!(longest <= HISTORY_MAX_MESSAGE_CHARS + 1, "message must be capped, got {longest}");
+        assert!(
+            longest <= HISTORY_MAX_MESSAGE_CHARS + 1,
+            "message must be capped, got {longest}"
+        );
     }
 
     #[test]
@@ -8459,8 +8845,11 @@ mod tests {
         let fat = "字节预算测试".repeat(1_500); // 每条 raw 记录 ~27KB，远超单页预算均摊
         for index in 0..150 {
             // -F 与 -m 互斥：标题写进消息文件首行，保证每条提交可区分。
-            fs::write(repository.0.join("FAT.txt"), format!("肥记录 {index}\n\n{fat}\n"))
-                .expect("write fat body");
+            fs::write(
+                repository.0.join("FAT.txt"),
+                format!("肥记录 {index}\n\n{fat}\n"),
+            )
+            .expect("write fat body");
             git_output(&repository.0, &["commit", "--allow-empty", "-F", "FAT.txt"])
                 .expect("fat commit");
         }
@@ -8470,12 +8859,18 @@ mod tests {
             total < 150,
             "byte budget must cap the response below the full 151 commits, got {total}"
         );
-        assert!(page.has_more, "budget stop must report continuation, not end");
+        assert!(
+            page.has_more,
+            "budget stop must report continuation, not end"
+        );
         while page.has_more {
             page = load_repository_history_next_page(&page.session_id, Some(2_000)).expect("cont");
             total += page.commits.len();
         }
-        assert_eq!(total, 151, "every commit must arrive eventually: nothing dropped by budget");
+        assert_eq!(
+            total, 151,
+            "every commit must arrive eventually: nothing dropped by budget"
+        );
     }
 
     // ---------------------------------------------------------------------
@@ -8484,23 +8879,57 @@ mod tests {
     // ---------------------------------------------------------------------
 
     fn commit_payload_bytes(commits: &[RepositoryCommit]) -> usize {
-        commits.iter().map(|commit| {
-            commit.full_hash.len() + commit.title.len() + commit.message.len()
-                + commit.author.len() + commit.email.len() + commit.committer.len()
-                + commit.committer_email.len() + commit.time.len() + commit.author_time.len()
-                + commit.commit_time.len() + commit.avatar.len() + commit.color.len()
-                + commit.branches.iter().map(String::len).sum::<usize>()
-                + commit.parents.iter().map(String::len).sum::<usize>()
-        }).sum()
+        commits
+            .iter()
+            .map(|commit| {
+                commit.full_hash.len()
+                    + commit.title.len()
+                    + commit.message.len()
+                    + commit.author.len()
+                    + commit.email.len()
+                    + commit.committer.len()
+                    + commit.committer_email.len()
+                    + commit.time.len()
+                    + commit.author_time.len()
+                    + commit.commit_time.len()
+                    + commit.avatar.len()
+                    + commit.color.len()
+                    + commit.branches.iter().map(String::len).sum::<usize>()
+                    + commit.parents.iter().map(String::len).sum::<usize>()
+            })
+            .sum()
+    }
+
+    /// 测试用：排空流式文件历史（替代已删除的旧 200 条硬上限单批接口）。
+    fn drain_file_history(path: &str, file: &str) -> Vec<FileHistoryEntry> {
+        let mut page =
+            start_repository_file_history_stream(path, file, Some(500)).expect("start file stream");
+        let mut entries = std::mem::take(&mut page.entries);
+        while page.has_more {
+            page = load_repository_file_history_next_page(&page.session_id, Some(500))
+                .expect("file page");
+            entries.append(&mut page.entries);
+        }
+        cancel_repository_history_stream(&page.session_id);
+        entries
     }
 
     fn entry_payload_bytes(entries: &[FileHistoryEntry]) -> usize {
-        entries.iter().map(|entry| {
-            entry.hash.len() + entry.title.len() + entry.message.len() + entry.author.len()
-                + entry.email.len() + entry.committer.len() + entry.committer_email.len()
-                + entry.time.len() + entry.commit_time.len()
-                + entry.parents.iter().map(String::len).sum::<usize>()
-        }).sum()
+        entries
+            .iter()
+            .map(|entry| {
+                entry.hash.len()
+                    + entry.title.len()
+                    + entry.message.len()
+                    + entry.author.len()
+                    + entry.email.len()
+                    + entry.committer.len()
+                    + entry.committer_email.len()
+                    + entry.time.len()
+                    + entry.commit_time.len()
+                    + entry.parents.iter().map(String::len).sum::<usize>()
+            })
+            .sum()
     }
 
     /// fast-import 的 `data` 语法：`data <字节数> LF <原文> LF`（原文不带尾换行）。
@@ -8526,7 +8955,11 @@ mod tests {
         file_path: &str,
     ) {
         writeln!(writer, "commit {branch}\nmark :{mark_no}").unwrap();
-        writeln!(writer, "committer Benchmark Bot <bench@example.com> 1760000000 +0800").unwrap();
+        writeln!(
+            writer,
+            "committer Benchmark Bot <bench@example.com> 1760000000 +0800"
+        )
+        .unwrap();
         fi_data(writer, message);
         if let Some(parent) = from {
             writeln!(writer, "from :{parent}").unwrap();
@@ -8565,7 +8998,12 @@ mod tests {
                     fi_blob(&mut writer, feature_blob, "feature payload");
                     // 每段 feature 从当时主干顶端重新开线；reset 记录以 `from` 行 +
                     // 恰好一个空行收尾（多一个空行会被当成空命令而崩溃）。
-                    writeln!(writer, "reset refs/heads/feature\nfrom :{}\n", main_tip.unwrap_or(0)).unwrap();
+                    writeln!(
+                        writer,
+                        "reset refs/heads/feature\nfrom :{}\n",
+                        main_tip.unwrap_or(0)
+                    )
+                    .unwrap();
                     fi_commit(
                         &mut writer,
                         "refs/heads/feature",
@@ -8619,9 +9057,13 @@ mod tests {
 
         let build_start = std::time::Instant::now();
         fast_import_repository(&repo, COUNT);
-        let total_head = git_output(&repo, &["rev-list", "--count", "--all"]).expect("count commits");
+        let total_head =
+            git_output(&repo, &["rev-list", "--count", "--all"]).expect("count commits");
         let total: usize = total_head.trim().parse().expect("count");
-        println!("[bench] fixture: {total} commits built in {:?}", build_start.elapsed());
+        println!(
+            "[bench] fixture: {total} commits built in {:?}",
+            build_start.elapsed()
+        );
 
         // ---- 改造前：单次批读模型（旧首次可读 = 2000 窗口；旧最深 = 20000） ----
         let old_first_start = std::time::Instant::now();
@@ -8643,7 +9085,8 @@ mod tests {
 
         // ---- 改造后：流式分页 ----
         let stream_start = std::time::Instant::now();
-        let mut page = start_repository_history_stream(&repo.to_string_lossy(), Some(500)).expect("bench stream");
+        let mut page = start_repository_history_stream(&repo.to_string_lossy(), Some(500))
+            .expect("bench stream");
         let new_first = stream_start.elapsed();
         let first_page_count = page.commits.len();
         let first_page_payload = commit_payload_bytes(&page.commits);
@@ -8653,7 +9096,8 @@ mod tests {
         let mut pages = 1usize;
         let drain_start = std::time::Instant::now();
         while page.has_more {
-            page = load_repository_history_next_page(&page.session_id, Some(500)).expect("bench page");
+            page =
+                load_repository_history_next_page(&page.session_id, Some(500)).expect("bench page");
             total_count += page.commits.len();
             max_page_bytes = max_page_bytes.max(page.page_bytes);
             max_payload = max_payload.max(commit_payload_bytes(&page.commits));
@@ -8674,7 +9118,10 @@ mod tests {
             first_page_payload < old_first_bytes,
             "bounded first page ({first_page_payload}B) should be smaller than old 2000-window ({old_first_bytes}B)"
         );
-        assert!(old_deep.len() < total, "old model hard-caps depth at MAX_COMMIT_GRAPH_LIMIT");
+        assert!(
+            old_deep.len() < total,
+            "old model hard-caps depth at MAX_COMMIT_GRAPH_LIMIT"
+        );
 
         // ---- 规模线性度：半量仓库的首屏耗时对比（首屏只付一次启动成本） ----
         let half = base.join("half");
@@ -8687,7 +9134,8 @@ mod tests {
         let old_small = parse_commits(&half, COMMIT_GRAPH_LIMIT);
         let old_small_elapsed = old_small_start.elapsed();
         let new_small_start = std::time::Instant::now();
-        let new_small = start_repository_history_stream(&half.to_string_lossy(), Some(500)).expect("half stream");
+        let new_small = start_repository_history_stream(&half.to_string_lossy(), Some(500))
+            .expect("half stream");
         let new_small_elapsed = new_small_start.elapsed();
         println!(
             "[bench] SCALE 2k-repo OLD window({} commits): {old_small_elapsed:?}; NEW first page({} commits): {new_small_elapsed:?} — 首屏耗时不随仓库规模恶化",
@@ -8696,32 +9144,35 @@ mod tests {
         cancel_repository_history_stream(&new_small.session_id);
         cancel_repository_history_stream(&page.session_id);
 
-        // ---- 文件历史：旧 200 硬上限 vs 流式全覆盖 ----
-        let old_file_start = std::time::Instant::now();
-        let old_file = load_file_history(&half.to_string_lossy(), "f.txt").expect("old file history");
-        let old_file_elapsed = old_file_start.elapsed();
+        // ---- 文件历史：流式全覆盖（旧 200 条硬上限单批接口已删除） ----
         let file_start = std::time::Instant::now();
         let mut file_page =
-            start_repository_file_history_stream(&repo.to_string_lossy(), "f.txt", Some(500)).expect("file stream");
+            start_repository_file_history_stream(&repo.to_string_lossy(), "f.txt", Some(500))
+                .expect("file stream");
         let file_first = file_start.elapsed();
         let mut file_count = file_page.entries.len();
         let mut file_bytes = entry_payload_bytes(&file_page.entries);
         while file_page.has_more {
-            file_page = load_repository_file_history_next_page(&file_page.session_id, Some(500)).expect("file page");
+            file_page = load_repository_file_history_next_page(&file_page.session_id, Some(500))
+                .expect("file page");
             file_count += file_page.entries.len();
             file_bytes = file_bytes.max(entry_payload_bytes(&file_page.entries));
         }
-        let expected_file = git_output(&repo, &["log", "--all", "--follow", "--format=%H", "--", "f.txt"])
-            .expect("baseline file log")
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .count();
+        let expected_file = git_output(
+            &repo,
+            &["log", "--all", "--follow", "--format=%H", "--", "f.txt"],
+        )
+        .expect("baseline file log")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
         println!(
-            "[bench] FILE baseline full log: {expected_file} entries; NEW stream drained {file_count} in pages of 500 (first page {file_first:?}, peak payload {file_bytes} bytes); OLD model caps at {} with a hard 200 limit in {old_file_elapsed:?}",
-            old_file.len()
+            "[bench] FILE baseline full log: {expected_file} entries; stream drained {file_count} in pages of 500 (first page {file_first:?}, peak payload {file_bytes} bytes)"
         );
-        assert_eq!(file_count, expected_file, "file history stream must equal the full --follow log");
-        assert_eq!(old_file.len(), 200, "old model is hard-capped at 200");
+        assert_eq!(
+            file_count, expected_file,
+            "file history stream must equal the full --follow log"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

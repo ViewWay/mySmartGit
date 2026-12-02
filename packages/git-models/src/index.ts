@@ -1077,6 +1077,15 @@ export type ReviewPublishResult = {
   error: string | null
 }
 
+/** B5 回帖：向已发布到远端的评审线程追加一条评论（GitHub review thread reply / GitLab discussion note）。 */
+export type ReviewReplyResult = {
+  threadId: string
+  ok: boolean
+  remoteId: string | null
+  webUrl: string | null
+  error: string | null
+}
+
 // ---------------------------------------------------------------------------
 // 子项目 B1（Gerrit 式代码审查）本地行级评论 —— 与 git_review.rs 同名结构对齐
 // ---------------------------------------------------------------------------
