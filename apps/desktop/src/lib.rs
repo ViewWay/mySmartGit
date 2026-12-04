@@ -1,3 +1,4 @@
+mod app_update;
 mod commands;
 mod error;
 mod git;
@@ -46,6 +47,8 @@ pub fn run() {
                 app.handle().clone(),
             ));
             app.manage(crate::git_review_lan::LanReviewState::new());
+            // 应用自更新：可暂停、可续传的下载状态（app_update.rs）。
+            app.manage(app_update::UpdateDownloadState::new());
             // 局域网评论同步：按持久化设置在后台自动拉起（mDNS + 本地端点）。
             crate::git_review_lan::bootstrap(app.handle());
             Ok(())
@@ -259,6 +262,13 @@ pub fn run() {
             // W6 原生菜单
             menu::set_menu_language,
             menu::sync_menu_state,
+            // 应用自更新：断点续传 / 暂停 / 取消 / 安装
+            app_update::check_app_update,
+            app_update::start_app_update_download,
+            app_update::pause_app_update_download,
+            app_update::cancel_app_update_download,
+            app_update::app_update_download_state,
+            app_update::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Branchline 失败");

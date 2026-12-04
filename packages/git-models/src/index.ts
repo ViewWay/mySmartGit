@@ -1261,3 +1261,23 @@ export type CommandRunReport = {
   stderr: string
   truncated: boolean
 }
+
+/** 应用自更新的检查结果；当前已是最新版时命令返回 null。 */
+export type AppUpdateInfo = {
+  version: string
+  currentVersion: string
+  date?: string | null
+  body?: string | null
+}
+
+/** 下载状态机：paused 表示分片已落盘、可随时续传。 */
+export type AppUpdateStatus = 'idle' | 'downloading' | 'paused' | 'completed' | 'error'
+
+/** 下载进度快照；total 未知（服务端未给长度）时为 null。 */
+export type AppUpdateProgress = {
+  status: AppUpdateStatus
+  version?: string | null
+  downloaded: number
+  total?: number | null
+  error?: string | null
+}

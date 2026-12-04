@@ -1,4 +1,4 @@
-export type UpdatePhase = 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'installing' | 'ready' | 'error'
+export type UpdatePhase = 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'paused' | 'completed' | 'installing' | 'ready' | 'error'
 
 export function isTauriRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window

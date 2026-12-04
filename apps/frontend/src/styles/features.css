@@ -2153,6 +2153,8 @@
 .update-progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: var(--line-soft); }
 .update-progress-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s ease; }
 .update-progress > span { color: var(--muted); font-size: 10px; }
+/* 暂停时进度条褪色，提示「已停下但字节还在」 */
+.update-progress.is-paused .update-progress-track > span { background: var(--muted); }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .update-hint { margin: 0; color: var(--faint); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 /* 更新日志：版本行可折叠，说明沿用 release notes 的等宽滚动块 */

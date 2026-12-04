@@ -1,142 +1,43 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronRight, Download, History, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
-import type { Update } from '@tauri-apps/plugin-updater'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, CheckCircle2, ChevronRight, Download, History, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, X } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { useI18n } from '../../i18n'
-import { RELEASE_FEED_URL, downloadPercent, formatBytes, isTauriRuntime, parseReleases, releaseDate, releaseNotes, type ReleaseEntry, type UpdatePhase } from './updateModel'
-
-type AvailableUpdate = { version: string; date?: string; body?: string }
-
-function errorText(reason: unknown) {
-  return reason instanceof Error ? reason.message : String(reason)
-}
+import { RELEASE_FEED_URL, downloadPercent, formatBytes, isTauriRuntime, parseReleases, releaseDate, releaseNotes, type ReleaseEntry } from './updateModel'
+import { cancelDownload, checkForUpdates, installUpdate, pauseDownload, relaunchApp, startDownload, useUpdateState } from './updateStore'
 
 /**
- * 版本与更新面板：只负责触发官方 updater 插件，不自行拼接下载地址。
- * 签名公钥与发布通道来自 tauri.conf.json；浏览器预览会明确提示不可用。
+ * 版本与更新面板：只触发后端的下载 / 安装命令，不自行拼接下载地址。
+ * 下载状态在 updateStore 里（模块级），切到其他设置页再回来不会中断，
+ * 暂停后保留已下载字节，可继续续传。
  * 更新日志只读 GitHub Releases 列表，不参与安装流程。
  */
 export function UpdatePanel() {
   const { t, locale } = useI18n()
-  const [version, setVersion] = useState('—')
-  const [phase, setPhase] = useState<UpdatePhase>('idle')
-  const [available, setAvailable] = useState<AvailableUpdate | null>(null)
-  const [downloaded, setDownloaded] = useState(0)
-  const [total, setTotal] = useState<number | null>(null)
-  const [error, setError] = useState('')
+  const { phase, version, available, downloaded, total, error } = useUpdateState()
   const [releases, setReleases] = useState<ReleaseEntry[] | null>(null)
   const [changelogFailed, setChangelogFailed] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
-  const pending = useRef<Update | null>(null)
-  const alive = useRef(true)
 
   useEffect(() => {
-    alive.current = true
-    if (isTauriRuntime()) {
-      void import('@tauri-apps/api/app')
-        .then(({ getVersion }) => getVersion())
-        .then((value) => {
-          if (alive.current) setVersion(value)
-        })
-        .catch(() => {
-          if (alive.current) setVersion('—')
-        })
-    }
+    let alive = true
     void fetch(RELEASE_FEED_URL, { headers: { Accept: 'application/vnd.github+json' } })
       .then((response) => {
         if (!response.ok) throw new Error(String(response.status))
         return response.json()
       })
       .then((payload: unknown) => {
-        if (!alive.current) return
+        if (!alive) return
         const entries = parseReleases(payload)
         setReleases(entries)
         setExpanded(entries[0]?.version ?? null)
       })
       .catch(() => {
-        if (alive.current) setChangelogFailed(true)
+        if (alive) setChangelogFailed(true)
       })
     return () => {
-      alive.current = false
-      const current = pending.current
-      pending.current = null
-      if (current) void current.close().catch(() => undefined)
+      alive = false
     }
   }, [])
-
-  const closePending = useCallback(async () => {
-    const current = pending.current
-    pending.current = null
-    if (current) await current.close().catch(() => undefined)
-  }, [])
-
-  const checkForUpdates = useCallback(async () => {
-    if (!isTauriRuntime()) {
-      setPhase('error')
-      setError(t('updates.browser'))
-      return
-    }
-    setPhase('checking')
-    setError('')
-    setAvailable(null)
-    setDownloaded(0)
-    setTotal(null)
-    await closePending()
-    try {
-      const { check } = await import('@tauri-apps/plugin-updater')
-      const update = await check()
-      if (!alive.current) {
-        if (update) await update.close().catch(() => undefined)
-        return
-      }
-      if (!update) {
-        setPhase('latest')
-        return
-      }
-      pending.current = update
-      setAvailable({ version: update.version, date: update.date, body: update.body })
-      setPhase('available')
-    } catch (reason) {
-      if (!alive.current) return
-      setPhase('error')
-      setError(t('updates.error', { message: errorText(reason) }))
-    }
-  }, [closePending, t])
-
-  const installUpdate = useCallback(async () => {
-    const update = pending.current
-    if (!update) return
-    setPhase('downloading')
-    setError('')
-    setDownloaded(0)
-    setTotal(null)
-    try {
-      await update.download((event) => {
-        if (!alive.current) return
-        if (event.event === 'Started') setTotal(event.data.contentLength ?? null)
-        else if (event.event === 'Progress') setDownloaded((value) => value + event.data.chunkLength)
-      })
-      if (!alive.current) return
-      setPhase('installing')
-      await update.install()
-      if (!alive.current) return
-      setPhase('ready')
-    } catch (reason) {
-      if (!alive.current) return
-      setPhase('error')
-      setError(t('updates.error', { message: errorText(reason) }))
-    }
-  }, [t])
-
-  const relaunch = useCallback(async () => {
-    try {
-      const { relaunch: restart } = await import('@tauri-apps/plugin-process')
-      await restart()
-    } catch (reason) {
-      setPhase('error')
-      setError(t('updates.error', { message: errorText(reason) }))
-    }
-  }, [t])
 
   const percent = downloadPercent(downloaded, total)
   const busy = phase === 'checking' || phase === 'downloading' || phase === 'installing'
@@ -145,6 +46,10 @@ export function UpdatePanel() {
   const phaseLabel = phase === 'available' && available
     ? t('updates.available', { version: available.version })
     : t(phase === 'error' ? 'updates.errorTitle' : `updates.${phase}`)
+  const showProgress = phase === 'downloading' || phase === 'paused' || phase === 'completed' || phase === 'installing' || phase === 'ready'
+  const progressLabel = percent === null
+    ? t(phase === 'paused' ? 'updates.paused' : phase === 'completed' ? 'updates.completed' : 'updates.downloading')
+    : t('updates.progress', { done: formatBytes(downloaded), total: total ? formatBytes(total) : '—' })
 
   return (
     <section className="structure-panel workspace-page update-panel">
@@ -174,7 +79,7 @@ export function UpdatePanel() {
           <div className="update-card-heading">
             <ShieldCheck size={16} />
             <h3>{phaseLabel}</h3>
-            {phase === 'latest' || phase === 'ready' ? <CheckCircle2 size={16} className="update-ok" /> : null}
+            {phase === 'latest' || phase === 'ready' || phase === 'completed' ? <CheckCircle2 size={16} className="update-ok" /> : null}
           </div>
 
           {available ? (
@@ -190,28 +95,48 @@ export function UpdatePanel() {
             </div>
           ) : null}
 
-          {(phase === 'downloading' || phase === 'installing' || phase === 'ready') && (
-            <div className="update-progress">
+          {showProgress && (
+            <div className={`update-progress${phase === 'paused' ? ' is-paused' : ''}`}>
               <div className="update-progress-track">
-                <span style={{ width: `${percent ?? (phase === 'ready' ? 100 : 8)}%` }} />
+                <span style={{ width: `${percent ?? (phase === 'ready' || phase === 'completed' ? 100 : 8)}%` }} />
               </div>
-              <span>
-                {percent === null
-                  ? t('updates.downloading')
-                  : t('updates.progress', { done: formatBytes(downloaded), total: total ? formatBytes(total) : '—' })}
-              </span>
+              <span>{progressLabel}</span>
             </div>
           )}
 
           <div className="update-actions">
             {phase === 'available' && (
-              <Button variant="primary" onClick={() => void installUpdate()}>
+              <Button variant="primary" onClick={() => void startDownload()}>
                 <Download size={14} />
                 {t('updates.download')}
               </Button>
             )}
+            {phase === 'downloading' && (
+              <Button variant="secondary" onClick={() => void pauseDownload()}>
+                <Pause size={14} />
+                {t('updates.pause')}
+              </Button>
+            )}
+            {phase === 'paused' && (
+              <Button variant="primary" onClick={() => void startDownload()}>
+                <Play size={14} />
+                {t('updates.resume')}
+              </Button>
+            )}
+            {(phase === 'downloading' || phase === 'paused') && (
+              <Button variant="secondary" onClick={() => void cancelDownload()}>
+                <X size={14} />
+                {t('updates.cancel')}
+              </Button>
+            )}
+            {phase === 'completed' && (
+              <Button variant="primary" onClick={() => void installUpdate()}>
+                <Download size={14} />
+                {t('updates.install')}
+              </Button>
+            )}
             {phase === 'ready' && (
-              <Button variant="primary" onClick={() => void relaunch()}>
+              <Button variant="primary" onClick={() => void relaunchApp()}>
                 <RotateCcw size={14} />
                 {t('updates.relaunch')}
               </Button>

@@ -24,6 +24,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+# 更新包断点续传：与 tauri-plugin-updater 同版本、同特性（TLS 走插件启用的 rustls）。
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
 # 局域网评论同步：mDNS 发现 + 嵌入式 HTTP 同步端点（tiny_http 零 async 运行时依赖）。
 mdns-sd = "0.22"
 tiny_http = "0.12"

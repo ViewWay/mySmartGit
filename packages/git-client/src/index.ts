@@ -1470,3 +1470,48 @@ export type {
   TerminalOutput,
   TerminalSessionInfo,
 } from '@branchline/git-models'
+
+// ---------------------------------------------------------------------------
+// 应用自更新：可暂停、可断点续传的下载；验签与安装由后端交给官方 updater 插件
+// ---------------------------------------------------------------------------
+
+/** 查询是否有新版本；已是最新版时返回 null。 */
+export async function checkAppUpdate() {
+  return invoke<import('@branchline/git-models').AppUpdateInfo | null>('check_app_update', {})
+}
+
+/** 开始或继续下载。已在下载中时幂等，直接回当前进度。 */
+export async function startAppUpdateDownload() {
+  return invoke<import('@branchline/git-models').AppUpdateProgress>('start_app_update_download', {})
+}
+
+/** 暂停：下载在下一个分片边界停下并保留已落盘字节。 */
+export async function pauseAppUpdateDownload() {
+  return invoke<import('@branchline/git-models').AppUpdateProgress>('pause_app_update_download', {})
+}
+
+/** 取消：丢弃分片与记录，进度归零。 */
+export async function cancelAppUpdateDownload() {
+  return invoke<import('@branchline/git-models').AppUpdateProgress>('cancel_app_update_download', {})
+}
+
+/** 进度快照；应用重启后残留分片会报成 paused，可直接续传。 */
+export async function appUpdateDownloadState() {
+  return invoke<import('@branchline/git-models').AppUpdateProgress>('app_update_download_state', {})
+}
+
+/** 安装已下载并验过签的包；macOS / Linux 需要随后重启应用。 */
+export async function installAppUpdate() {
+  return invoke<void>('install_app_update', {})
+}
+
+/** 订阅下载进度事件（后端节流到约 150ms 一帧）。 */
+export async function onAppUpdateProgress(
+  handler: (progress: import('@branchline/git-models').AppUpdateProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {}
+  const { listen } = await import('@tauri-apps/api/event')
+  return listen<import('@branchline/git-models').AppUpdateProgress>('app-update-progress', (event) => {
+    handler(event.payload)
+  })
+}
