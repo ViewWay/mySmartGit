@@ -2135,6 +2135,8 @@
    --------------------------------------------------------------------------- */
 .update-panel { display: grid; gap: 14px; align-content: start; }
 .update-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 12px; align-items: start; }
+/* 结构卡片默认跨满整行（.structure-detail-card），在更新页的两列栅格里要放回各自列。 */
+.update-grid > .update-card { grid-column: auto; }
 .update-card { display: grid; gap: 10px; align-content: start; }
 .update-card-heading { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .update-card-heading h3 { margin: 0; font-size: 12px; font-weight: 600; }
@@ -2146,13 +2148,22 @@
 .update-release > span { color: var(--muted); font-size: 10px; }
 .update-notes { margin-top: 4px; display: grid; gap: 4px; }
 .update-notes h4 { margin: 0; color: var(--muted); font-size: 10px; font-weight: 600; }
-.update-notes pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; color: var(--text); background: var(--panel); font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-notes pre, .update-changelog-entry > pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; color: var(--text); background: var(--panel); font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .update-progress { display: grid; gap: 6px; }
 .update-progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: var(--line-soft); }
 .update-progress-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s ease; }
 .update-progress > span { color: var(--muted); font-size: 10px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .update-hint { margin: 0; color: var(--faint); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+/* 更新日志：版本行可折叠，说明沿用 release notes 的等宽滚动块 */
+.update-changelog { gap: 0; }
+.update-changelog-entry { display: grid; gap: 6px; padding: 8px 2px; border-bottom: 1px solid var(--line-soft); }
+.update-changelog-entry:last-child { border-bottom: 0; }
+.update-changelog-toggle { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.update-changelog-toggle > span { color: var(--muted); font-size: 10px; }
+.update-changelog-toggle svg { flex: none; color: var(--text-tertiary); transition: transform .15s ease; }
+.update-changelog-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.update-changelog-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
 @media (max-width: 1100px) {
   .update-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2267,13 +2278,13 @@
   background: transparent;
 }
 
-.lan-review-field-wide { align-items: flex-start; }
-.lan-review-field-wide > span:first-child { padding-top: 6px; }
-.lan-review-manual { width: 100%; min-height: 52px; resize: vertical; line-height: 1.5; font-family: var(--font-code); }
-.lan-review-link-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; width: 100%; }
+/* 宽控件行改成上下排布：100% 宽的 textarea / 链接列表留在行内会把 flex:1 的标签列挤成竖排文字。 */
+.lan-review-field-wide, .lan-review-links { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; }
+.lan-review-field-wide > span:first-child, .lan-review-links > span:first-child { flex: none; padding-top: 0; margin-bottom: 0; }
+.lan-review-manual { flex: none; width: 100%; min-height: 52px; resize: vertical; line-height: 1.5; font-family: var(--font-code); }
+.lan-review-link-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; width: 100%; }
 .lan-review-link-list > li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lan-review-link-list > li > code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary); }
-.lan-review-links > span:first-child { margin-bottom: 2px; }
 .lan-review-links > small { font-size: 11px; color: var(--text-tertiary); }
 .preferences-static[data-state='connected'] { color: var(--success); }
 .preferences-static[data-state='error'] { color: var(--danger); }

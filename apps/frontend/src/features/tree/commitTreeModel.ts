@@ -190,6 +190,17 @@ export function isPreviewableRow(row: { kind: string } | null | undefined): bool
   return Boolean(row) && row!.kind !== 'tree' && row!.kind !== 'commit'
 }
 
+const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown'])
+
+/** 是否给这个文件「源码 / 预览」切换：只有 Markdown 才值得渲染成富文本。 */
+export function isMarkdownPath(path: string | null | undefined): boolean {
+  if (!path) return false
+  const name = path.replace(/\\/g, '/').split('/').pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return false
+  return MARKDOWN_EXTENSIONS.has(name.slice(dot + 1).toLowerCase())
+}
+
 /**
  * 该目录是否需要向后端取子项。
  * 判据是「行自描述」：懒加载回来的节点不在 index.roots 里，不能靠树查找，

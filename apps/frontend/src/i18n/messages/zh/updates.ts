@@ -24,4 +24,9 @@ export const updates = {
   'updates.signature': '安装包会校验签名，下载中断可重新检查后重试。',
   'updates.browserDetail': '当前是浏览器预览，无法访问本地更新器；请在打包后的桌面应用中检查更新。',
   'updates.retry': '重新检查',
+  'updates.changelog': '更新日志',
+  'updates.changelogLoading': '正在读取更新日志…',
+  'updates.changelogError': '无法读取更新日志，请检查网络后重试。',
+  'updates.changelogEmpty': '暂无发布记录。',
+  'updates.changelogNoNotes': '该版本没有发布说明。',
 } as const

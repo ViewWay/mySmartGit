@@ -213,6 +213,83 @@
   height: 100%;
 }
 
+/* Markdown 渲染预览：与源码视图共用同一个滚动容器，排版按面板字号收敛。 */
+.markdown-preview {
+  padding: 14px 16px;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.markdown-preview > :first-child { margin-top: 0; }
+.markdown-preview > :last-child { margin-bottom: 0; }
+
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4 {
+  margin: 1.2em 0 0.5em;
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown-preview h1 { font-size: 18px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle); }
+.markdown-preview h2 { font-size: 15px; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+.markdown-preview h3 { font-size: 13px; }
+.markdown-preview h4 { font-size: 12px; }
+
+.markdown-preview p,
+.markdown-preview ul,
+.markdown-preview ol,
+.markdown-preview blockquote,
+.markdown-preview table,
+.markdown-preview pre {
+  margin: 0 0 10px;
+}
+
+.markdown-preview ul,
+.markdown-preview ol { padding-left: 20px; }
+.markdown-preview li { margin: 2px 0; }
+.markdown-preview a { color: var(--accent-text); }
+.markdown-preview img { max-width: 100%; }
+.markdown-preview hr { margin: 14px 0; border: 0; border-top: 1px solid var(--border-subtle); }
+
+.markdown-preview code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  font-family: var(--font-code);
+  font-size: 11px;
+}
+
+.markdown-preview pre {
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+}
+
+.markdown-preview pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+}
+
+.markdown-preview blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.markdown-preview table { border-collapse: collapse; }
+.markdown-preview th,
+.markdown-preview td { padding: 4px 8px; border: 1px solid var(--border-subtle); }
+.markdown-preview th { background: var(--surface-chrome); }
+.markdown-preview input[type='checkbox'] { accent-color: var(--accent); }
+
 /* ---------------------------------------------------------------------------
  * B2 审查评论：CodeMirror gutter 圆点与评论面板
  * ------------------------------------------------------------------------- */

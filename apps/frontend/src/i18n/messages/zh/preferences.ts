@@ -38,4 +38,5 @@ export const preferences = {
   'preferences.reload': '重新载入界面',
   'preferences.reloadHint': '重置界面状态并重新加载前端资源',
   'preferences.aboutCopy': 'Branchline 是一个本地优先的 Git 桌面客户端：提交图谱、暂存与提交、历史编辑、冲突处理、LFS、Gitflow、托管平台协作、内置终端与 AI 提交消息。',
+  'preferences.repository': '源码仓库',
 } as const

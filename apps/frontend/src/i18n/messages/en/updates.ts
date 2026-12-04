@@ -24,4 +24,9 @@ export const updates = {
   'updates.signature': 'Installers are signature-verified; retry the check if a download is interrupted.',
   'updates.browserDetail': 'This is a browser preview without the native updater. Check for updates in the packaged desktop app.',
   'updates.retry': 'Check again',
+  'updates.changelog': 'Changelog',
+  'updates.changelogLoading': 'Loading changelog…',
+  'updates.changelogError': 'Could not load the changelog. Check your network and try again.',
+  'updates.changelogEmpty': 'No releases yet.',
+  'updates.changelogNoNotes': 'This release has no notes.',
 } satisfies Record<keyof typeof import('../zh/updates').updates, string>

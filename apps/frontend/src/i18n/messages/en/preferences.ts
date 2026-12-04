@@ -38,4 +38,5 @@ export const preferences = {
   'preferences.reload': 'Reload the interface',
   'preferences.reloadHint': 'Reset UI state and reload the frontend assets',
   'preferences.aboutCopy': 'Branchline is a local-first Git desktop client: commit graph, staging and commits, history editing, conflict handling, LFS, Gitflow, hosting collaboration, a built-in terminal, and AI commit messages.',
+  'preferences.repository': 'Source repository',
 } satisfies Record<keyof typeof import('../zh/preferences').preferences, string>

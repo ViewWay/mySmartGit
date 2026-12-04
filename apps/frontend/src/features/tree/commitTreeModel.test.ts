@@ -12,6 +12,7 @@ import {
   flattenTreeRows,
   isDirectory,
   isExpandable,
+  isMarkdownPath,
   isPreviewableRow,
   buildTreeContextActions,
   navigateTreeRows,
@@ -343,5 +344,22 @@ describe('keyboard navigation', () => {
 
   it('returns null for an empty row list', () => {
     expect(navigateTreeRows([], -1, 'ArrowDown')).toEqual({ index: null, togglePath: null })
+  })
+})
+
+describe('markdown paths', () => {
+  it('accepts markdown extensions case-insensitively', () => {
+    expect(isMarkdownPath('README.md')).toBe(true)
+    expect(isMarkdownPath('docs/指南.MARKDOWN')).toBe(true)
+    expect(isMarkdownPath('C:\\repo\\notes.md')).toBe(true)
+  })
+
+  it('rejects everything else', () => {
+    expect(isMarkdownPath('src/main.rs')).toBe(false)
+    expect(isMarkdownPath('README.mdx')).toBe(false)
+    expect(isMarkdownPath('docs/.md')).toBe(false)
+    expect(isMarkdownPath('md')).toBe(false)
+    expect(isMarkdownPath(null)).toBe(false)
+    expect(isMarkdownPath(undefined)).toBe(false)
   })
 })

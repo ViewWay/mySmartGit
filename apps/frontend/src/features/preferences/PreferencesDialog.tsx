@@ -215,7 +215,8 @@ export function PreferencesDialog({ open, page, onClose, onPageChange, autoFetch
     </div>
     : page === 'updates' ? <UpdatePanel/>
     : page === 'feedback' ? <div className="preferences-general">
-      <a className="preferences-link" href="https://github.com/ViewWay/mySmartGit" target="_blank" rel="noopener noreferrer"><span>{t('menu.help.docs')}</span><ExternalLink size={14}/></a>
+      <a className="preferences-link" href="https://viewway.github.io/mySmartGit/" target="_blank" rel="noopener noreferrer"><span>{t('menu.help.docs')}</span><ExternalLink size={14}/></a>
+      <a className="preferences-link" href="https://github.com/ViewWay/mySmartGit" target="_blank" rel="noopener noreferrer"><span>{t('preferences.repository')}</span><ExternalLink size={14}/></a>
       <a className="preferences-link" href="https://github.com/ViewWay/mySmartGit/issues/new" target="_blank" rel="noopener noreferrer"><span>{t('menu.help.report-issue')}</span><ExternalLink size={14}/></a>
     </div>
     : <div className="preferences-about">

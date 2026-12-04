@@ -207,6 +207,24 @@ describe('commit tree preview', () => {
     expect(html).toContain('外部打开')
   })
 
+  it('offers a source / rendered toggle only for markdown files', () => {
+    const markdown = renderToStaticMarkup(<CommitTreePreview
+      selected="README.md"
+      kind="blob"
+      preview={preview({ path: 'README.md', kind: 'text', text: '# 标题\n', sizeBytes: 8, media: null })}/>)
+    expect(markdown).toContain('Markdown 视图')
+    expect(markdown).toContain('源码')
+    // 默认仍是源码视图：富文本只在用户切过去之后才渲染。
+    expect(markdown).toContain('tree-code-preview')
+    expect(markdown).not.toContain('markdown-preview')
+
+    const code = renderToStaticMarkup(<CommitTreePreview
+      selected="apps/desktop/src/main.rs"
+      kind="blob"
+      preview={preview({ path: 'apps/desktop/src/main.rs', kind: 'text', text: 'fn main() {}\n', sizeBytes: 13, media: null })}/>)
+    expect(code).not.toContain('Markdown 视图')
+  })
+
   it('hands an image over to the single-side image viewer', () => {
     const html = renderToStaticMarkup(<CommitTreePreview
       selected="图片 资产/我的 logo.png"

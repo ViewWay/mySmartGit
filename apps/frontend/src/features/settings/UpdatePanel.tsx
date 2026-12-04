@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Download, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronRight, Download, History, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { Button } from '../../components/Button'
 import { useI18n } from '../../i18n'
-import { downloadPercent, formatBytes, isTauriRuntime, releaseDate, releaseNotes, type UpdatePhase } from './updateModel'
+import { RELEASE_FEED_URL, downloadPercent, formatBytes, isTauriRuntime, parseReleases, releaseDate, releaseNotes, type ReleaseEntry, type UpdatePhase } from './updateModel'
 
 type AvailableUpdate = { version: string; date?: string; body?: string }
 
@@ -14,6 +14,7 @@ function errorText(reason: unknown) {
 /**
  * 版本与更新面板：只负责触发官方 updater 插件，不自行拼接下载地址。
  * 签名公钥与发布通道来自 tauri.conf.json；浏览器预览会明确提示不可用。
+ * 更新日志只读 GitHub Releases 列表，不参与安装流程。
  */
 export function UpdatePanel() {
   const { t, locale } = useI18n()
@@ -23,6 +24,9 @@ export function UpdatePanel() {
   const [downloaded, setDownloaded] = useState(0)
   const [total, setTotal] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [releases, setReleases] = useState<ReleaseEntry[] | null>(null)
+  const [changelogFailed, setChangelogFailed] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>(null)
   const pending = useRef<Update | null>(null)
   const alive = useRef(true)
 
@@ -38,6 +42,20 @@ export function UpdatePanel() {
           if (alive.current) setVersion('—')
         })
     }
+    void fetch(RELEASE_FEED_URL, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.json()
+      })
+      .then((payload: unknown) => {
+        if (!alive.current) return
+        const entries = parseReleases(payload)
+        setReleases(entries)
+        setExpanded(entries[0]?.version ?? null)
+      })
+      .catch(() => {
+        if (alive.current) setChangelogFailed(true)
+      })
     return () => {
       alive.current = false
       const current = pending.current
@@ -210,6 +228,30 @@ export function UpdatePanel() {
           {!isTauriRuntime() && <p className="update-hint">{t('updates.browserDetail')}</p>}
         </article>
       </div>
+
+      <article className="structure-detail-card update-card update-changelog">
+        <div className="update-card-heading">
+          <History size={16} />
+          <h3>{t('updates.changelog')}</h3>
+        </div>
+        {changelogFailed ? <p className="update-hint">{t('updates.changelogError')}</p>
+          : releases === null ? <p className="update-hint">{t('updates.changelogLoading')}</p>
+          : releases.length === 0 ? <p className="update-hint">{t('updates.changelogEmpty')}</p>
+          : releases.map((entry) => {
+            const published = releaseDate(entry.date, locale)
+            const open = expanded === entry.version
+            return (
+              <div className="update-changelog-entry" key={entry.version}>
+                <button type="button" className="update-changelog-toggle" aria-expanded={open} onClick={() => setExpanded(open ? null : entry.version)}>
+                  <ChevronRight size={12} aria-hidden="true" />
+                  <strong>{entry.version}</strong>
+                  {published ? <span>{t('updates.releasedAt', { date: published })}</span> : null}
+                </button>
+                {open ? (entry.notes ? <pre>{entry.notes}</pre> : <p className="update-hint">{t('updates.changelogNoNotes')}</p>) : null}
+              </div>
+            )
+          })}
+      </article>
     </section>
   )
 }

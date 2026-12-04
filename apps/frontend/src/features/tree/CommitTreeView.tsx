@@ -6,9 +6,10 @@ import { ContextMenu } from '../../components/ContextMenu'
 import type { RevisionFilePreview } from '../../repository'
 import { formatByteSize } from '../diff/imageDiffModel'
 import { ImageDiffViewer } from '../diff/ImageDiffViewer'
-import { computeTreeWindow, isPreviewableRow, navigateTreeRows, type CommitTreeRow, type TreeNavigationKey } from './commitTreeModel'
+import { computeTreeWindow, isMarkdownPath, isPreviewableRow, navigateTreeRows, type CommitTreeRow, type TreeNavigationKey } from './commitTreeModel'
 import { usePreferences } from '../../preferences'
 import { fileIconClass } from './fileIcon'
+import { MarkdownPreview } from './MarkdownPreview'
 import { TreeCodePreview, type TreeCodePreviewHandle } from './TreeCodePreview'
 import { ReviewFloatCard } from '../review/ReviewFloatCard'
 import type { ReviewThread } from '@branchline/git-models'
@@ -210,6 +211,8 @@ export function CommitTreePreview({ selected, kind, preview, loading, error, onO
   const bodyRef = useRef<HTMLDivElement>(null)
   const [selectionMenu, setSelectionMenu] = useState<{ start: number; end: number; x: number; y: number } | null>(null)
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
+  /** Markdown 预览模式：跨文件保持，切到非 Markdown 文件时由 markdown 判定自动回落源码。 */
+  const [renderMarkdown, setRenderMarkdown] = useState(false)
   const activeRange = review?.activeRange ?? null
 
   // 锚定评论卡到活动范围起始行；行滚出 CodeMirror 视口（coordsAtPos 返回 null 或越界）即收起。
@@ -242,6 +245,9 @@ export function CommitTreePreview({ selected, kind, preview, loading, error, onO
   const imagePair: ImageFileDiff | null = preview?.media
     ? { path: preview.path, fromReference: '', toReference: preview.reference, before: null, after: preview.media, identical: false, error: null }
     : null
+  const markdown = preview?.kind === 'text' && isMarkdownPath(preview.path)
+  // 行号评论锚在 CodeMirror 的行上，渲染视图里没有行号，所以评论能力只属于源码视图。
+  const showRendered = markdown && renderMarkdown
   const note = !selected
     ? t('repository.tree.selectHint')
     : kind === 'tree'
@@ -257,6 +263,10 @@ export function CommitTreePreview({ selected, kind, preview, loading, error, onO
       {kind === 'commit' && <span>{t('repository.tree.gitlink')}</span>}
       {preview && <span>{formatByteSize(preview.sizeBytes)}{preview.truncated ? t('repository.tree.truncated') : ''}</span>}
       <span className="commit-tree-spacer"/>
+      {markdown && <div className="segmented" role="group" aria-label={t('repository.tree.viewMode')}>
+        <button type="button" className={showRendered ? '' : 'active'} aria-pressed={!showRendered} onClick={() => setRenderMarkdown(false)}>{t('repository.tree.viewSource')}</button>
+        <button type="button" className={showRendered ? 'active' : ''} aria-pressed={showRendered} onClick={() => setRenderMarkdown(true)}>{t('repository.tree.viewPreview')}</button>
+      </div>}
       {selected && onOpenExternally && isPreviewableRow({ kind: kind ?? '' }) && <Button size="compact" onClick={() => onOpenExternally(selected)} title={t('repository.tree.openExternally')}><ExternalLink size={13}/><span>{t('repository.tree.externalOpen')}</span></Button>}
       {preview?.kind === 'text' && <Button size="compact" onClick={() => navigator.clipboard?.writeText(preview.text ?? '').catch(() => undefined)} title={t('repository.tree.copyContent')} aria-label={t('repository.tree.copyContent')}><Copy size={13}/></Button>}
     </div>
@@ -264,15 +274,17 @@ export function CommitTreePreview({ selected, kind, preview, loading, error, onO
       {note && <div className="commit-tree-preview-note">{note}</div>}
       {selected && loading && <div className="commit-tree-preview-note">{t('repository.tree.loadingContent')}</div>}
       {selected && !loading && error && <div className="commit-tree-error">{error}</div>}
-      {selected && !loading && !note && preview?.kind === 'text' && <TreeCodePreview
-        ref={previewRef}
-        text={preview.text ?? ''}
-        filePath={preview.path}
-        threadLines={review?.lines}
-        onLineNumberClick={review?.onLineClick}
-        onSelectionContext={review ? (event, start, end) => setSelectionMenu({ start, end, x: event.clientX, y: event.clientY }) : undefined}
-        wordWrap={wordWrap}/>}
-      {selected && !loading && !note && review && activeRange != null && <ReviewFloatCard
+      {selected && !loading && !note && preview?.kind === 'text' && (showRendered
+        ? <MarkdownPreview text={preview.text ?? ''}/>
+        : <TreeCodePreview
+          ref={previewRef}
+          text={preview.text ?? ''}
+          filePath={preview.path}
+          threadLines={review?.lines}
+          onLineNumberClick={review?.onLineClick}
+          onSelectionContext={review ? (event, start, end) => setSelectionMenu({ start, end, x: event.clientX, y: event.clientY }) : undefined}
+          wordWrap={wordWrap}/>)}
+      {selected && !loading && !note && review && activeRange != null && !showRendered && <ReviewFloatCard
         anchorRect={anchorRect}
         threads={review.threads}
         composeLine={activeRange.start}
