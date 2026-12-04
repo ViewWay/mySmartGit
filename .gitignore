@@ -4,6 +4,10 @@ apps/desktop/target/
 .DS_Store
 *.log
 
+# 中继托管的 Web 审查页副本：由 server/review-hub 的 `npm run build` 从 apps/review-web 生成，
+# 不入库以免与内嵌进二进制的页面版本漂移。
+server/review-hub/web/
+
 .worktrees/
 
 # 本地 AI 工具的会话状态（Mimosa 安全扫描钩子、zcode 会话、v2c、video agent），

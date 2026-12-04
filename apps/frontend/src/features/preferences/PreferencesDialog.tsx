@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, GitPullRequest, Info, Keyboard, MessageSquare, Palette, Settings2, Stethoscope, UserRound, X } from 'lucide-react'
 import { Button } from '../../components/Button'
+import { LanReviewPanel } from '../lan/LanReviewPanel'
 import { CompactSelect } from '../../components/CompactSelect'
 import { useI18n, type Language } from '../../i18n'
 import { setPreference, usePreferences } from '../../preferences'
@@ -141,9 +142,10 @@ type PreferencesDialogProps = {
   onOpenGitConfig: () => void
   onOpenCommandLog: () => void
   onOpenHosting: () => void
+  repositoryPath?: string | null
 }
 
-export function PreferencesDialog({ open, page, onClose, onPageChange, autoFetch, onOpenGitConfig, onOpenCommandLog, onOpenHosting }: PreferencesDialogProps) {
+export function PreferencesDialog({ open, page, onClose, onPageChange, autoFetch, onOpenGitConfig, onOpenCommandLog, onOpenHosting, repositoryPath = null }: PreferencesDialogProps) {
   const { t } = useI18n()
   const [history, setHistory] = useState<PreferencesPage[]>([])
   const [future, setFuture] = useState<PreferencesPage[]>([])
@@ -199,6 +201,7 @@ export function PreferencesDialog({ open, page, onClose, onPageChange, autoFetch
         <div><strong>{t('preferences.integrations')}</strong><small>{t('preferences.integrationsHint')}</small></div>
         <Button onClick={onOpenHosting}>{t('preferences.openHosting')}</Button>
       </div>
+      <LanReviewPanel repositoryPath={repositoryPath}/>
     </div>
     : page === 'diagnostics' ? <div className="preferences-general">
       <div className="preferences-field">

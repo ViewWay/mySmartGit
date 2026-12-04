@@ -32,4 +32,7 @@ export const errors = {
   'errors.review.storeCorrupted': '审查数据文件已损坏，原文件未被修改；可导出备份后重置',
   'errors.review.invalidThread': '评论线程数据无效（{{field}}）',
   'errors.review.threadNotFound': '未找到该评论线程',
+  'errors.review.lanSettingsInvalid': '局域网同步设置无效（{{field}}）',
+  'errors.review.lanUnavailable': '局域网评论同步不可用',
+  'errors.review.lanBindFailed': '局域网同步端口绑定失败',
 } as const

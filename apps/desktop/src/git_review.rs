@@ -6,30 +6,55 @@
 //! 同目录、同读写模式（临时文件 + rename 原子替换，Unix 权限 600）。
 //!
 //! 约定：
-//! - 纯本地 CRUD，无网络；同步命令在 B4/B5 落到 git_hosting.rs。
+//! - 本地 CRUD 直写存储文件；GitHub/GitLab 发布同步在 git_hosting.rs（B4/B5）；
+//!   局域网同事间同步在 git_review_lan.rs，通过本文件的 `merge_remote_store` 合并。
 //! - 文件损坏返回 `review.storeCorrupted`，绝不清空既有数据。
 //! - 读取忽略未知字段；`schemaVersion` 高于当前版本视为损坏（未来版本无法安全解释）。
 //! - `repository_key` = 规范化仓库绝对路径（去尾分隔符）SHA-256 前 16 位 hex。
+//! - schemaVersion 2 起新增 `tombstones`（删除墓碑）：删除线程时留下记录，
+//!   合并远端数据时据此压制"对方还没删"的旧副本；被删除的线程若又被更新则复活。
+//! - 所有写路径（upsert/delete/resolve/merge）共用进程级 `STORE_LOCK`，
+//!   避免 UI 操作与局域网合并并发读改写互相覆盖。
 //!
 //! 集成约定：与 git_hosting.rs 相同，`#[tauri::command]` 包装位于文件末尾，
 //! 由 lib.rs 统一注册。
 
 use crate::error::CommandError;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 const KEY_HEX_LEN: usize = 16;
 /// 线程体量防御上限：超出即拒绝，避免误操作把 UI 卡死或文件膨胀。
-const MAX_THREADS: usize = 20_000;
+pub(crate) const MAX_THREADS: usize = 20_000;
 const MAX_COMMENTS_PER_THREAD: usize = 500;
-const MAX_BODY_CHARS: usize = 32 * 1024;
+pub(crate) const MAX_BODY_CHARS: usize = 32 * 1024;
 const MAX_FILE_PATH_CHARS: usize = 4_096;
 const MAX_REFERENCE_CHARS: usize = 1_024;
 const MAX_ID_CHARS: usize = 128;
 const MAX_AUTHOR_CHARS: usize = 256;
+/// 单次同步可携带的墓碑上限，与线程上限一致：超出即拒绝整次请求。
+pub(crate) const MAX_TOMBSTONES: usize = MAX_THREADS;
+/// 墓碑保留期：删除记录只用于压制"对端还没删"的旧副本，超过 30 天后对端早已
+/// 同步过，保留再久也只是让存储文件与合并开销无限增长。
+///
+/// 代价是对端离线超过保留期后，它没同步到的删除会失效、旧线程会被重新接受——
+/// 宁可多回一条已删除的评论，也不因为一条无人认领的墓碑丢掉用户写的评论。
+const TOMBSTONE_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
+
+/// 串行化存储文件的读-改-写（UI 命令与局域网合并可能并发命中同一仓库）。
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn with_store_lock<T>(action: impl FnOnce() -> T) -> T {
+    let _guard = STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    action()
+}
 
 // ---------------------------------------------------------------------------
 // 前端契约（与 packages/git-models 的 Review* 类型同构，camelCase）
@@ -79,14 +104,24 @@ pub struct ReviewThread {
     pub remote: Option<ReviewThreadRemote>,
 }
 
-/// 每仓库一个 JSON 文件的顶层结构。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// 删除墓碑：记录某线程在某刻被删除，用于局域网合并时压制对端的旧副本。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct ReviewStoreFile {
+pub struct ReviewTombstone {
+    pub id: String,
+    pub deleted_at: String,
+}
+
+/// 每仓库一个 JSON 文件的顶层结构。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReviewStoreFile {
     #[serde(default)]
-    schema_version: u32,
+    pub(crate) schema_version: u32,
     #[serde(default)]
-    threads: Vec<ReviewThread>,
+    pub(crate) threads: Vec<ReviewThread>,
+    #[serde(default)]
+    pub(crate) tombstones: Vec<ReviewTombstone>,
 }
 
 impl Default for ReviewStoreFile {
@@ -94,7 +129,64 @@ impl Default for ReviewStoreFile {
         Self {
             schema_version: SCHEMA_VERSION,
             threads: Vec::new(),
+            tombstones: Vec::new(),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 时间戳比较（RFC3339 UTC；前端写入带毫秒，后端写入不带，统一解析成秒+毫秒）
+// ---------------------------------------------------------------------------
+
+/// 解析 "YYYY-MM-DDTHH:MM:SS[.fff]Z" 为 (unix 秒, 毫秒)。无法解析返回 None。
+pub(crate) fn parse_timestamp(value: &str) -> Option<(i64, u32)> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let year: i64 = value.get(0..4)?.parse().ok()?;
+    let month: i64 = value.get(5..7)?.parse().ok()?;
+    let day: i64 = value.get(8..10)?.parse().ok()?;
+    let hour: i64 = value.get(11..13)?.parse().ok()?;
+    let minute: i64 = value.get(14..16)?.parse().ok()?;
+    let second: i64 = value.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut millis = 0u32;
+    let mut index = 19;
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        let fraction = &value[start..index];
+        if fraction.is_empty() || fraction.len() > 3 {
+            return None;
+        }
+        millis = format!("{fraction:0<3}").parse().ok()?;
+    }
+    if bytes.get(index) != Some(&b'Z') {
+        return None;
+    }
+    // 民用日期 → 天数（Howard Hinnant 的 days_from_civil）。
+    let year_adj = if month <= 2 { year - 1 } else { year };
+    let era = year_adj.div_euclid(400);
+    let year_of_era = year_adj - era * 400;
+    let month_adj = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_adj + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    Some((seconds, millis))
+}
+
+/// 时间戳排序键；无法解析时退化为字符串比较（保持确定性）。
+pub(crate) fn timestamp_key(value: &str) -> (i64, u32, String) {
+    match parse_timestamp(value) {
+        Some((seconds, millis)) => (seconds, millis, String::new()),
+        None => (i64::MIN, 0, value.to_string()),
     }
 }
 
@@ -102,7 +194,7 @@ impl Default for ReviewStoreFile {
 // SHA-256（内联实现，避免为 16 位 hex key 引入新依赖）
 // ---------------------------------------------------------------------------
 
-fn sha256_hex_prefix(input: &[u8]) -> String {
+pub(crate) fn sha256_hex_prefix(input: &[u8]) -> String {
     let k: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -191,7 +283,7 @@ fn sha256_hex_prefix(input: &[u8]) -> String {
 // 时间戳（RFC3339 UTC，无外部依赖）
 // ---------------------------------------------------------------------------
 
-fn now_rfc3339() -> String {
+pub(crate) fn now_rfc3339() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_secs() as i64)
@@ -237,7 +329,7 @@ pub(crate) fn repository_key(repository_path: &str) -> String {
     sha256_hex_prefix(text.as_bytes())
 }
 
-fn reviews_directory() -> Result<PathBuf, CommandError> {
+fn reviews_directory_impl() -> Result<PathBuf, CommandError> {
     let base = crate::git_hosting::settings_directory()
         .map_err(|error| CommandError::new("review.storeUnavailable").detail(error))?;
     Ok(base.join("reviews"))
@@ -344,7 +436,7 @@ fn invalid_thread(field: &str, detail: impl Into<String>) -> CommandError {
         .detail(detail.into())
 }
 
-fn validate_thread(thread: &ReviewThread) -> Result<(), CommandError> {
+pub(crate) fn validate_thread(thread: &ReviewThread) -> Result<(), CommandError> {
     if thread.id.trim().is_empty() || thread.id.len() > MAX_ID_CHARS {
         return Err(invalid_thread("id", "线程 id 必须是 1-128 个字符"));
     }
@@ -408,6 +500,14 @@ fn validate_thread(thread: &ReviewThread) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// 对端带来的墓碑必须形如本地写出的那样：id 非空且不超长、deletedAt 是可解析的
+/// RFC3339 时间戳。不合格的墓碑要么压制不掉任何东西，要么会让比较退化成字符串序。
+pub(crate) fn is_valid_tombstone(tombstone: &ReviewTombstone) -> bool {
+    !tombstone.id.trim().is_empty()
+        && tombstone.id.len() <= MAX_ID_CHARS
+        && parse_timestamp(&tombstone.deleted_at).is_some()
+}
+
 /// 规整线程字段：路径统一 '/' 分隔并去尾分隔符；ref/side 去首尾空白；
 /// 空的 created_at 由后端补时间戳（覆盖已有线程时保留旧 created_at）；
 /// updated_at 恒为当前时刻。
@@ -432,6 +532,27 @@ fn normalize_thread(thread: &mut ReviewThread, existing: Option<&ReviewThread>) 
     thread.updated_at = now;
 }
 
+/// 规整来自局域网对端的线程：只做无副作用清洗（路径分隔、去空白、补缺失时间戳），
+/// 不改写 updated_at——它是合并时的冲突裁决依据。
+pub(crate) fn sanitize_remote_thread(mut thread: ReviewThread) -> ReviewThread {
+    thread.file_path = thread.file_path.replace('\\', "/");
+    while thread.file_path.len() > 1 && thread.file_path.ends_with('/') {
+        thread.file_path.pop();
+    }
+    thread.reference = thread.reference.trim().to_string();
+    thread.side = thread.side.trim().to_string();
+    if thread.created_at.trim().is_empty() {
+        thread.created_at = thread.updated_at.clone();
+    }
+    let fallback = thread.created_at.clone();
+    for comment in &mut thread.comments {
+        if comment.created_at.trim().is_empty() {
+            comment.created_at = fallback.clone();
+        }
+    }
+    thread
+}
+
 // ---------------------------------------------------------------------------
 // CRUD 核心（base 注入以便测试；命令包装在文件末尾）
 // ---------------------------------------------------------------------------
@@ -447,26 +568,31 @@ fn upsert_thread_at(
 ) -> Result<ReviewThread, CommandError> {
     validate_thread(&thread)?;
     let path = store_path_at(base, repository_path);
-    let mut store = read_store_at(&path)?;
-    if store.threads.len() >= MAX_THREADS && !store.threads.iter().any(|item| item.id == thread.id)
-    {
-        return Err(invalid_thread(
-            "threads",
-            format!("审查线程数量已达上限 {MAX_THREADS}"),
-        ));
-    }
-    let existing = store
-        .threads
-        .iter()
-        .find(|item| item.id == thread.id)
-        .cloned();
-    normalize_thread(&mut thread, existing.as_ref());
-    // 校验规整后的最终形态（例如规整后 filePath 变为空）。
-    validate_thread(&thread)?;
-    store.threads.retain(|item| item.id != thread.id);
-    store.threads.push(thread.clone());
-    write_store_at(&path, &store)?;
-    Ok(thread)
+    with_store_lock(|| {
+        let mut store = read_store_at(&path)?;
+        if store.threads.len() >= MAX_THREADS
+            && !store.threads.iter().any(|item| item.id == thread.id)
+        {
+            return Err(invalid_thread(
+                "threads",
+                format!("审查线程数量已达上限 {MAX_THREADS}"),
+            ));
+        }
+        let existing = store
+            .threads
+            .iter()
+            .find(|item| item.id == thread.id)
+            .cloned();
+        normalize_thread(&mut thread, existing.as_ref());
+        // 校验规整后的最终形态（例如规整后 filePath 变为空）。
+        validate_thread(&thread)?;
+        store.threads.retain(|item| item.id != thread.id);
+        store.threads.push(thread.clone());
+        // 重新出现（含复活）的线程清掉旧墓碑，避免合并时被再次压制。
+        store.tombstones.retain(|item| item.id != thread.id);
+        write_store_at(&path, &store)?;
+        Ok(thread)
+    })
 }
 
 fn delete_thread_at(
@@ -478,14 +604,22 @@ fn delete_thread_at(
         return Err(invalid_thread("threadId", "线程 id 不能为空"));
     }
     let path = store_path_at(base, repository_path);
-    let mut store = read_store_at(&path)?;
-    let before = store.threads.len();
-    store.threads.retain(|item| item.id != thread_id);
-    if store.threads.len() == before {
-        // 幂等删除：目标不存在视作成功。
-        return Ok(());
-    }
-    write_store_at(&path, &store)
+    with_store_lock(|| {
+        let mut store = read_store_at(&path)?;
+        let before = store.threads.len();
+        let deleted_at = now_rfc3339();
+        store.threads.retain(|item| item.id != thread_id);
+        if store.threads.len() == before {
+            // 幂等删除：目标不存在视作成功（不补墓碑，避免误压对端的新线程）。
+            return Ok(());
+        }
+        store.tombstones.retain(|item| item.id != thread_id);
+        store.tombstones.push(ReviewTombstone {
+            id: thread_id.to_string(),
+            deleted_at,
+        });
+        write_store_at(&path, &store)
+    })
 }
 
 fn set_resolved_at(
@@ -498,21 +632,196 @@ fn set_resolved_at(
         return Err(invalid_thread("threadId", "线程 id 不能为空"));
     }
     let path = store_path_at(base, repository_path);
-    let mut store = read_store_at(&path)?;
-    let thread = store
-        .threads
-        .iter_mut()
-        .find(|item| item.id == thread_id)
-        .ok_or_else(|| {
-            CommandError::new("review.threadNotFound")
-                .param("threadId", thread_id)
-                .detail("未找到要标记的评论线程")
-        })?;
-    thread.resolved = resolved;
-    thread.updated_at = now_rfc3339();
-    let updated = thread.clone();
-    write_store_at(&path, &store)?;
-    Ok(updated)
+    with_store_lock(|| {
+        let mut store = read_store_at(&path)?;
+        let thread = store
+            .threads
+            .iter_mut()
+            .find(|item| item.id == thread_id)
+            .ok_or_else(|| {
+                CommandError::new("review.threadNotFound")
+                    .param("threadId", thread_id)
+                    .detail("未找到要标记的评论线程")
+            })?;
+        thread.resolved = resolved;
+        thread.updated_at = now_rfc3339();
+        let updated = thread.clone();
+        write_store_at(&path, &store)?;
+        Ok(updated)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 合并（局域网同步使用）：按 id 做时间戳裁决的无冲突合并
+// ---------------------------------------------------------------------------
+
+/// 裁决单个线程：以 updated_at 较晚的一方为"锚"（文件/行/解决状态等），
+/// 评论按 id 取并集（同 id 以锚方为准），created_at 取更早、updated_at 取更晚。
+pub(crate) fn merge_thread(local: &ReviewThread, remote: &ReviewThread) -> ReviewThread {
+    let (winner, loser) = if timestamp_key(&remote.updated_at) > timestamp_key(&local.updated_at) {
+        (remote, local)
+    } else {
+        (local, remote)
+    };
+    let mut merged = winner.clone();
+    if timestamp_key(&loser.created_at) < timestamp_key(&winner.created_at) {
+        merged.created_at = loser.created_at.clone();
+    }
+    if timestamp_key(&loser.updated_at) > timestamp_key(&winner.updated_at) {
+        merged.updated_at = loser.updated_at.clone();
+    }
+    let mut comments: Vec<ReviewComment> =
+        Vec::with_capacity(winner.comments.len() + loser.comments.len());
+    let mut seen: Vec<String> = Vec::new();
+    for comment in winner.comments.iter().chain(loser.comments.iter()) {
+        if seen.iter().any(|id| id == &comment.id) {
+            continue;
+        }
+        seen.push(comment.id.clone());
+        comments.push(comment.clone());
+    }
+    comments.sort_by(|a, b| {
+        timestamp_key(&a.created_at)
+            .cmp(&timestamp_key(&b.created_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    if comments.len() > MAX_COMMENTS_PER_THREAD {
+        comments.truncate(MAX_COMMENTS_PER_THREAD);
+    }
+    merged.comments = comments;
+    merged
+}
+
+/// 纯函数合并：本地存储 + 对端的线程与墓碑 → 合并后的存储 + 是否发生变化。
+///
+/// 规则：
+/// - 墓碑压制 updated_at <= deletedAt 的线程；线程比墓碑新则复活并移除墓碑。
+/// - 两端都有的线程按 `merge_thread` 裁决；仅一端有的直接保留。
+/// - 墓碑按 id 去重，保留 deletedAt 更晚者。
+/// - 不合格的远端墓碑直接丢弃；超过保留期的墓碑淘汰。
+///
+/// 线程与墓碑都先建 `id → 下标` 索引：合并规模到上万条时，逐条线性查找会把
+/// 合并退化成 O(N×M)，在 HTTP 线程里足以拖垮整个同步端点。
+pub(crate) fn merge_store(
+    local: &ReviewStoreFile,
+    remote_threads: Vec<ReviewThread>,
+    remote_tombstones: Vec<ReviewTombstone>,
+) -> (ReviewStoreFile, bool) {
+    let mut tombstones: Vec<ReviewTombstone> = local.tombstones.clone();
+    let mut tombstone_index: HashMap<String, usize> = HashMap::with_capacity(tombstones.len());
+    for (index, item) in tombstones.iter().enumerate() {
+        tombstone_index.entry(item.id.clone()).or_insert(index);
+    }
+    for incoming in remote_tombstones {
+        if !is_valid_tombstone(&incoming) {
+            continue;
+        }
+        match tombstone_index.get(&incoming.id) {
+            Some(&index) => {
+                if timestamp_key(&incoming.deleted_at)
+                    > timestamp_key(&tombstones[index].deleted_at)
+                {
+                    tombstones[index] = incoming;
+                }
+            }
+            None => {
+                tombstone_index.insert(incoming.id.clone(), tombstones.len());
+                tombstones.push(incoming);
+            }
+        }
+    }
+
+    let mut merged: Vec<ReviewThread> = local.threads.clone();
+    let mut thread_index: HashMap<String, usize> = HashMap::with_capacity(merged.len());
+    for (index, thread) in merged.iter().enumerate() {
+        thread_index.entry(thread.id.clone()).or_insert(index);
+    }
+    let mut added: Vec<ReviewThread> = Vec::new();
+    for thread in remote_threads {
+        let thread = sanitize_remote_thread(thread);
+        if validate_thread(&thread).is_err() {
+            continue;
+        }
+        match thread_index.get(&thread.id) {
+            Some(&index) => merged[index] = merge_thread(&merged[index], &thread),
+            None => added.push(thread),
+        }
+    }
+    // 新线程按 id 稳定排序后追加，保持本地既有顺序（避免无变化时误判 changed）。
+    added.sort_by(|a, b| a.id.cmp(&b.id));
+    merged.extend(added);
+
+    // 应用墓碑：压制旧线程，复活新线程。
+    let mut resurrected: HashSet<String> = HashSet::new();
+    merged.retain(|thread| match tombstone_index.get(&thread.id) {
+        Some(&index) => {
+            if timestamp_key(&thread.updated_at) > timestamp_key(&tombstones[index].deleted_at) {
+                resurrected.insert(thread.id.clone());
+                true
+            } else {
+                false
+            }
+        }
+        None => true,
+    });
+    tombstones.retain(|item| !resurrected.contains(&item.id));
+
+    // 淘汰过期墓碑：删除记录超过保留期后不再压制任何东西，留着只会让文件与
+    // 合并开销随使用时间无限增长。
+    let now = parse_timestamp(&now_rfc3339())
+        .map(|(seconds, _)| seconds)
+        .unwrap_or(0);
+    tombstones.retain(|item| match parse_timestamp(&item.deleted_at) {
+        Some((deleted, _)) => now - deleted <= TOMBSTONE_RETENTION_SECONDS,
+        None => false,
+    });
+    if tombstones.len() > MAX_TOMBSTONES {
+        tombstones.sort_by_key(|item| std::cmp::Reverse(timestamp_key(&item.deleted_at)));
+        tombstones.truncate(MAX_TOMBSTONES);
+    }
+
+    if merged.len() > MAX_THREADS {
+        // 超限时保留最近更新的线程，避免文件无限膨胀。
+        merged.sort_by_key(|thread| std::cmp::Reverse(timestamp_key(&thread.updated_at)));
+        merged.truncate(MAX_THREADS);
+    }
+
+    let result = ReviewStoreFile {
+        schema_version: SCHEMA_VERSION,
+        threads: merged,
+        tombstones,
+    };
+    // 比较忽略 schemaVersion：v1 文件仅因版本号不同不算变化，不触发重写。
+    let changed = result.threads != local.threads || result.tombstones != local.tombstones;
+    if changed {
+        (result, true)
+    } else {
+        (local.clone(), false)
+    }
+}
+
+/// 读取仓库完整存储（含墓碑），供同步端点 GET 与推送打包使用。
+pub(crate) fn read_store(repository_path: &str) -> Result<ReviewStoreFile, CommandError> {
+    let base = reviews_directory()?;
+    with_store_lock(|| read_store_at(&store_path_at(&base, repository_path)))
+}
+
+/// 合并远端线程与墓碑到本地存储；发生变化则落盘。返回合并后的存储与是否变化。
+pub(crate) fn merge_remote_store(
+    repository_path: &str,
+    remote_threads: Vec<ReviewThread>,
+    remote_tombstones: Vec<ReviewTombstone>,
+) -> Result<(ReviewStoreFile, bool), CommandError> {
+    let base = reviews_directory()?;
+    let path = store_path_at(&base, repository_path);
+    with_store_lock(|| {
+        let local = read_store_at(&path)?;
+        let (merged, changed) = merge_store(&local, remote_threads, remote_tombstones);
+        if changed {
+            write_store_at(&path, &merged)?;
+        }
+        Ok((merged, changed))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +841,45 @@ pub(crate) fn store_thread(
 ) -> Result<ReviewThread, CommandError> {
     let base = reviews_directory()?;
     upsert_thread_at(&base, repository_path, thread)
+}
+
+/// 评论存储根目录（`<settings>/reviews`）；Web 审查端按仓库路径定位存储文件。
+pub(crate) fn reviews_directory() -> Result<PathBuf, CommandError> {
+    reviews_directory_impl()
+}
+
+// B8 Web 审查端：显式存储目录版本（测试注入临时目录），与命令版本共用存储锁。
+// 注意：写操作内部已经持有 STORE_LOCK，这里不能再套一层（std Mutex 不可重入）。
+pub(crate) fn read_store_in(
+    base: &Path,
+    repository_path: &str,
+) -> Result<ReviewStoreFile, CommandError> {
+    with_store_lock(|| read_store_at(&store_path_at(base, repository_path)))
+}
+
+pub(crate) fn store_thread_in(
+    base: &Path,
+    repository_path: &str,
+    thread: ReviewThread,
+) -> Result<ReviewThread, CommandError> {
+    upsert_thread_at(base, repository_path, thread)
+}
+
+pub(crate) fn delete_thread_in(
+    base: &Path,
+    repository_path: &str,
+    thread_id: &str,
+) -> Result<(), CommandError> {
+    delete_thread_at(base, repository_path, thread_id)
+}
+
+pub(crate) fn set_thread_resolved_in(
+    base: &Path,
+    repository_path: &str,
+    thread_id: &str,
+    resolved: bool,
+) -> Result<ReviewThread, CommandError> {
+    set_resolved_at(base, repository_path, thread_id, resolved)
 }
 
 // ---------------------------------------------------------------------------
@@ -556,42 +904,54 @@ pub async fn list_review_threads(
 
 #[tauri::command]
 pub async fn upsert_review_thread(
+    lan: tauri::State<'_, crate::git_review_lan::LanReviewState>,
     repository_path: String,
     thread: ReviewThread,
 ) -> Result<ReviewThread, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let path = repository_path.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
         let base = reviews_directory()?;
         upsert_thread_at(&base, &repository_path, thread)
     })
     .await
-    .map_err(|error| task_error("保存评论线程", error))?
+    .map_err(|error| task_error("保存评论线程", error))?;
+    lan.notify_local_change(&path);
+    saved
 }
 
 #[tauri::command]
 pub async fn delete_review_thread(
+    lan: tauri::State<'_, crate::git_review_lan::LanReviewState>,
     repository_path: String,
     thread_id: String,
 ) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let path = repository_path.clone();
+    let deleted = tauri::async_runtime::spawn_blocking(move || {
         let base = reviews_directory()?;
         delete_thread_at(&base, &repository_path, &thread_id)
     })
     .await
-    .map_err(|error| task_error("删除评论线程", error))?
+    .map_err(|error| task_error("删除评论线程", error))?;
+    lan.notify_local_change(&path);
+    deleted
 }
 
 #[tauri::command]
 pub async fn set_review_thread_resolved(
+    lan: tauri::State<'_, crate::git_review_lan::LanReviewState>,
     repository_path: String,
     thread_id: String,
     resolved: bool,
 ) -> Result<ReviewThread, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let path = repository_path.clone();
+    let updated = tauri::async_runtime::spawn_blocking(move || {
         let base = reviews_directory()?;
         set_resolved_at(&base, &repository_path, &thread_id, resolved)
     })
     .await
-    .map_err(|error| task_error("标记评论线程", error))?
+    .map_err(|error| task_error("标记评论线程", error))?;
+    lan.notify_local_change(&path);
+    updated
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,12 +1391,262 @@ mod tests {
         upsert_thread_at(&base.0, "/repos/alpha", sample_thread("t1")).expect("insert");
         let path = store_path_at(&base.0, "/repos/alpha");
         let raw = fs::read_to_string(&path).expect("read");
-        assert!(raw.contains("\"schemaVersion\": 1"));
+        assert!(raw.contains(&format!("\"schemaVersion\": {SCHEMA_VERSION}")));
         assert!(raw.contains("\"filePath\": \"src/main.rs\""));
         assert!(raw.contains("\"createdAt\":"));
         // remote 为 null 时不应出现 pullNumber 键。
         assert!(!raw.contains("\"pullNumber\""));
         let parsed: Value = serde_json::from_str(&raw).expect("parse");
         assert!(parsed["threads"][0]["comments"][0]["body"].is_string());
+    }
+
+    // ------------------------------------------------------------- LAN 合并语义
+
+    fn thread_with(id: &str, updated_at: &str, comment_ids: &[&str]) -> ReviewThread {
+        let mut thread = sample_thread(id);
+        thread.updated_at = updated_at.to_string();
+        thread.comments = comment_ids
+            .iter()
+            .map(|comment_id| ReviewComment {
+                id: comment_id.to_string(),
+                author: "dev".to_string(),
+                body: format!("comment {comment_id}"),
+                created_at: "2026-11-07T02:00:00Z".to_string(),
+            })
+            .collect();
+        thread
+    }
+
+    #[test]
+    fn merge_thread_unions_comments_and_prefers_newer_anchor() {
+        let mut local = thread_with("t1", "2026-11-07T02:00:00.500Z", &["c1", "c2"]);
+        local.resolved = false;
+        let mut remote = thread_with("t1", "2026-11-07T02:00:00.750Z", &["c2", "c3"]);
+        remote.resolved = true;
+        remote.end_line = Some(50);
+        let merged = merge_thread(&local, &mut remote);
+        assert_eq!(merged.updated_at, "2026-11-07T02:00:00.750Z");
+        assert!(merged.resolved, "较新的 updated_at 决定 resolved");
+        assert_eq!(merged.end_line, Some(50), "较新的 updated_at 决定锚点");
+        let ids: Vec<&str> = merged.comments.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["c1", "c2", "c3"],
+            "评论按 id 求并集且稳定排序：{ids:?}"
+        );
+    }
+
+    #[test]
+    fn merge_thread_accepts_millisecond_precision() {
+        let local = thread_with("t1", "2026-11-07T02:00:00.100Z", &["c1"]);
+        let mut remote = thread_with("t1", "2026-11-07T02:00:00.050Z", &["c1"]);
+        remote.resolved = true;
+        let merged = merge_thread(&local, &mut remote);
+        assert!(!merged.resolved, "本地 .100 晚于对端 .050，本地胜出");
+    }
+
+    #[test]
+    fn merge_store_adds_new_threads_without_touching_existing_order() {
+        let dir = test_directory("merge-add");
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("b-thread")).expect("insert");
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("a-thread")).expect("insert");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let (merged, changed) = merge_store(&local, vec![sample_thread("c-thread")], vec![]);
+        assert!(changed);
+        let ids: Vec<&str> = merged.threads.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["b-thread", "a-thread", "c-thread"]);
+        // 幂等：同样的输入再合并一次不再有变化。
+        let (again, changed_again) = merge_store(&merged, vec![sample_thread("c-thread")], vec![]);
+        assert!(!changed_again);
+        assert_eq!(again, merged);
+    }
+
+    #[test]
+    fn merge_store_honours_tombstones_and_resurrection() {
+        let dir = test_directory("merge-tombstone");
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("gone")).expect("insert");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+
+        // 对端带着墓碑：本地线程较旧（写入时 updated_at 已被刷新为当前时间）→ 删除。
+        let tombstone = ReviewTombstone {
+            id: "gone".to_string(),
+            deleted_at: "2027-01-01T00:00:00Z".to_string(),
+        };
+        let (merged, changed) = merge_store(&local, vec![], vec![tombstone.clone()]);
+        assert!(changed);
+        assert!(merged.threads.is_empty());
+        assert_eq!(merged.tombstones.len(), 1);
+
+        // 对端仍持有旧副本：墓碑压制，不会复活。
+        let (merged, changed) = merge_store(&merged, vec![sample_thread("gone")], vec![]);
+        assert!(!changed);
+        assert!(merged.threads.is_empty());
+
+        // 对端副本比墓碑新 → 复活，墓碑移除。
+        let mut newer = sample_thread("gone");
+        newer.updated_at = "2027-06-01T00:00:00Z".to_string();
+        let (merged, changed) = merge_store(&merged, vec![newer], vec![]);
+        assert!(changed);
+        assert_eq!(merged.threads.len(), 1);
+        assert!(merged.tombstones.is_empty());
+    }
+
+    #[test]
+    fn merge_store_ignores_invalid_remote_threads_and_keeps_tombstone_dedup() {
+        let dir = test_directory("merge-invalid");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let mut invalid = sample_thread("bad");
+        invalid.line = 0;
+        let (now_seconds, _) = parse_timestamp(&now_rfc3339()).expect("now");
+        let later = format_rfc3339(now_seconds);
+        let earlier = format_rfc3339(now_seconds - 60);
+        let first = ReviewTombstone {
+            id: "x".to_string(),
+            deleted_at: later.clone(),
+        };
+        let second = ReviewTombstone {
+            id: "x".to_string(),
+            deleted_at: earlier,
+        };
+        let other = ReviewTombstone {
+            id: "y".to_string(),
+            deleted_at: later.clone(),
+        };
+        let (merged, _) = merge_store(&local, vec![invalid], vec![first, second, other]);
+        assert!(merged.threads.is_empty(), "非法远端线程被跳过");
+        let deleted: Vec<&str> = merged
+            .tombstones
+            .iter()
+            .map(|t| t.deleted_at.as_str())
+            .collect();
+        assert_eq!(deleted.len(), 2, "同 id 墓碑去重：{deleted:?}");
+        assert!(
+            merged
+                .tombstones
+                .iter()
+                .any(|t| t.id == "x" && t.deleted_at == later),
+            "保留较晚的删除时间"
+        );
+    }
+
+    #[test]
+    fn merge_store_drops_malformed_remote_tombstones() {
+        let dir = test_directory("merge-tombstone-invalid");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let blank = ReviewTombstone {
+            id: "  ".to_string(),
+            deleted_at: "2027-01-01T00:00:00Z".to_string(),
+        };
+        let unparsable = ReviewTombstone {
+            id: "y".to_string(),
+            deleted_at: "not a time".to_string(),
+        };
+        let oversized = ReviewTombstone {
+            id: "z".repeat(MAX_ID_CHARS + 1),
+            deleted_at: "2027-01-01T00:00:00Z".to_string(),
+        };
+        let (merged, changed) = merge_store(&local, vec![], vec![blank, unparsable, oversized]);
+        assert!(!changed, "全是垃圾墓碑时不该产生写盘");
+        assert!(merged.tombstones.is_empty());
+        // 不可解析的 deletedAt 在旧实现里会以 i64::MIN 参与比较，压制掉所有线程。
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("keep")).expect("insert");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let unparsable = ReviewTombstone {
+            id: "keep".to_string(),
+            deleted_at: "not a time".to_string(),
+        };
+        let (merged, _) = merge_store(&local, vec![], vec![unparsable]);
+        assert_eq!(merged.threads.len(), 1, "垃圾墓碑不能压制已有线程");
+    }
+
+    #[test]
+    fn merge_store_evicts_tombstones_past_the_retention_window() {
+        let dir = test_directory("merge-tombstone-expiry");
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let (now_seconds, _) = parse_timestamp(&now_rfc3339()).expect("now");
+        let stale = ReviewTombstone {
+            id: "stale".to_string(),
+            deleted_at: format_rfc3339(now_seconds - TOMBSTONE_RETENTION_SECONDS - 60),
+        };
+        let fresh = ReviewTombstone {
+            id: "fresh".to_string(),
+            deleted_at: format_rfc3339(now_seconds - 60),
+        };
+        let (merged, changed) = merge_store(&local, vec![], vec![stale, fresh]);
+        assert!(changed);
+        let ids: Vec<&str> = merged.tombstones.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["fresh"], "超过保留期的墓碑被淘汰：{ids:?}");
+    }
+
+    #[test]
+    fn merge_store_keeps_dedup_and_order_at_scale() {
+        let dir = test_directory("merge-scale");
+        for index in 0..300 {
+            upsert_thread_at(
+                &dir.0,
+                "/repos/alpha",
+                sample_thread(&format!("t{index:04}")),
+            )
+            .expect("insert");
+        }
+        let local = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        let mut remote: Vec<ReviewThread> = (0..300)
+            .map(|index| sample_thread(&format!("t{index:04}")))
+            .collect();
+        remote.extend((300..450).map(|index| sample_thread(&format!("t{index:04}"))));
+        let tombstones: Vec<ReviewTombstone> = (0..150)
+            .map(|index| ReviewTombstone {
+                id: format!("t{index:04}"),
+                deleted_at: "2027-01-01T00:00:00Z".to_string(),
+            })
+            .collect();
+        let (merged, changed) = merge_store(&local, remote, tombstones);
+        assert!(changed);
+        assert_eq!(
+            merged.threads.len(),
+            300,
+            "新增 150 条，墓碑压制 150 条既有"
+        );
+        assert_eq!(merged.tombstones.len(), 150);
+        // 合并结果再合并同样的远端数据必须幂等：索引化后去重与顺序不能漂移。
+        let remote_again: Vec<ReviewThread> = (300..450)
+            .map(|index| sample_thread(&format!("t{index:04}")))
+            .collect();
+        let (again, changed_again) = merge_store(&merged, remote_again, vec![]);
+        assert!(!changed_again);
+        assert_eq!(again, merged);
+    }
+
+    #[test]
+    fn deleting_a_thread_writes_a_tombstone_and_upsert_clears_it() {
+        let dir = test_directory("tombstone-roundtrip");
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("t1")).expect("insert");
+        delete_thread_at(&dir.0, "/repos/alpha", "t1").expect("delete");
+        let stored = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        assert!(stored.threads.is_empty());
+        assert_eq!(stored.tombstones.len(), 1);
+        assert_eq!(stored.tombstones[0].id, "t1");
+        // 删除不存在的线程幂等且不新增墓碑。
+        delete_thread_at(&dir.0, "/repos/alpha", "missing").expect("delete missing");
+        let stored = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        assert_eq!(stored.tombstones.len(), 1);
+        // 重新创建同 id 线程 → 复活，墓碑清掉。
+        upsert_thread_at(&dir.0, "/repos/alpha", sample_thread("t1")).expect("reinsert");
+        let stored = read_store_at(&store_path_at(&dir.0, "/repos/alpha")).expect("read");
+        assert_eq!(stored.threads.len(), 1);
+        assert!(stored.tombstones.is_empty());
+    }
+
+    #[test]
+    fn parses_timestamps_with_and_without_millis() {
+        assert!(parse_timestamp("2026-11-07T02:00:00.500Z").is_some());
+        assert!(parse_timestamp("2026-11-07T02:00:00Z").is_some());
+        assert!(
+            parse_timestamp("2026-13-07T02:00:00Z").is_none(),
+            "月份越界"
+        );
+        assert!(parse_timestamp("not a time").is_none());
+        assert!(timestamp_key("2026-11-07T02:00:00.500Z") > timestamp_key("2026-11-07T02:00:00Z"));
+        assert!(timestamp_key("2026-11-07T02:00:01Z") > timestamp_key("2026-11-07T02:00:00.999Z"));
     }
 }

@@ -28,6 +28,10 @@ export function createReviewController(options: {
   let repositoryPath: string | null = null
   /** 乐观版本号：仅当没有更新动作发生时才允许回滚/回执落地。 */
   let version = 0
+  /** 进行中的乐观写入数：期间忽略后台 reload，避免回滚快照覆盖对端合并结果。 */
+  let pending = 0
+  /** 乐观写入期间被推迟的 reload：settle 归零后补发，否则对端合并进来的评论会一直不显示。 */
+  let reloadDeferred = false
   const listeners = new Set<() => void>()
 
   const emit = () => { for (const listener of listeners) listener() }
@@ -39,6 +43,7 @@ export function createReviewController(options: {
   const load = (path: string) => {
     repositoryPath = path
     version += 1
+    reloadDeferred = false
     const run = version
     setState({ status: 'loading', error: null, threads: [] })
     options.backend
@@ -53,6 +58,34 @@ export function createReviewController(options: {
       })
   }
 
+  /**
+   * 非破坏式重载：局域网对端合并进新评论后调用。保留当前线程列表直到拿到结果，
+   * 失败静默（不打断正在阅读的用户）；有乐观写入在途时推迟到写入落地后再补发——
+   * 直接丢弃会让对端合并进来的评论一直不显示，直到用户手动刷新。
+   */
+  const reload = () => {
+    if (!repositoryPath) return
+    if (pending > 0) {
+      reloadDeferred = true
+      return
+    }
+    reloadDeferred = false
+    const path = repositoryPath
+    const run = version
+    options.backend
+      .list(path)
+      .then((threads) => {
+        if (path !== repositoryPath) return
+        if (run !== version) {
+          // 期间又有写入：这次结果作废。重走一遍 reload——写入仍在途时会自动推迟。
+          reload()
+          return
+        }
+        setState({ status: 'ready', threads, error: null })
+      })
+      .catch(() => {})
+  }
+
   /** 通用乐观执行：先落乐观态，后端成功则用回执覆盖该线程，失败则整体回滚。 */
   const runOptimistic = (
     optimistic: (threads: ReviewThread[]) => ReviewThread[],
@@ -62,13 +95,21 @@ export function createReviewController(options: {
     version += 1
     const run = version
     const snapshot = state.threads
+    pending += 1
+    const settle = () => {
+      pending = Math.max(0, pending - 1)
+      // 先让本次回执落地，再由 reload 用服务端全量覆盖（list 的 then 排在其后）。
+      if (pending === 0 && reloadDeferred) reload()
+    }
     setState({ threads: optimistic(state.threads), error: null })
     void persist()
       .then((saved) => {
+        settle()
         if (run !== version) return
         setState({ threads: saved ? model.withUpsertedThread(state.threads, saved) : state.threads })
       })
       .catch((reason: unknown) => {
+        settle()
         if (run !== version) return
         setState({
           threads: snapshot,
@@ -85,6 +126,7 @@ export function createReviewController(options: {
     },
     load,
     refresh: () => { if (repositoryPath) load(repositoryPath) },
+    reload,
     addThread(input: { filePath: string; line: number; endLine?: number; side?: ReviewThreadSide; body: string; author: string }) {
       const draft = model.buildThread({ ...input, now: now() })
       runOptimistic(
@@ -178,6 +220,31 @@ export function useReviewThreads(options: { repositoryPath: string | null; backe
   useEffect(() => {
     if (options.repositoryPath) controller.load(options.repositoryPath)
   }, [controller, options.repositoryPath])
+
+  // 局域网同步：登记仓库（未启用时只记住路径），并订阅对端合并 / 开关变化。
+  useEffect(() => {
+    const path = options.repositoryPath
+    if (!path) return
+    let disposed = false
+    const unsubscribes: Array<() => void> = []
+    const track = (subscription: Promise<() => void>) => {
+      void subscription.then((unsubscribe) => {
+        if (disposed) unsubscribe()
+        else unsubscribes.push(unsubscribe)
+      }).catch(() => {})
+    }
+    void backend.registerLan?.(path).catch(() => {})
+    track(backend.subscribeThreadsChanged?.((event) => {
+      if (event.repositoryPath === path) controller.reload()
+    }) ?? Promise.resolve(() => {}))
+    track(backend.subscribeLanChanged?.((event) => {
+      if (event.enabled) void backend.registerLan?.(path).catch(() => {})
+    }) ?? Promise.resolve(() => {}))
+    return () => {
+      disposed = true
+      for (const unsubscribe of unsubscribes) unsubscribe()
+    }
+  }, [controller, backend, options.repositoryPath])
 
   const actions = useMemo(
     () => ({

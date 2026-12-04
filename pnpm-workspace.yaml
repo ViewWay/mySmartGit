@@ -1,3 +1,6 @@
 packages:
   - apps/*
   - packages/*
+  # Web 审查页是内嵌进二进制的纯静态资源（include_str!），唯一依赖是测试用的 jsdom；
+  # 与 server/review-hub 一样由 npm 独立管理，不把 jsdom 依赖树拖进 pnpm 锁文件。
+  - '!apps/review-web'

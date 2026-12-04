@@ -155,3 +155,38 @@ TreeCodePreview 已是只读 CodeMirror，gutter 扩展按 `data-path`/`filePath
 4. **B4 拉取远端**：fetch_hosting_review_comments + 映射 + HostingPanel 只读展示 + 评论区合并显示。
 5. **B5 发布**：publish_hosting_review + hunk 换算 + 逐条结果 UI + 「发布全部草稿」入口。
 6. **B6 收尾**：i18n 清零、README/shortcuts 文档、全门禁、打包冒烟。
+7. **B7 局域网同步**：同一仓库的行级 / 块级评论在局域网内的多个 Branchline 实例之间自动合并（无服务器）。
+8. **B8 互联网中继 + 手动对端**：方案 B 中继服务器让不同网络的桌面端互通；方案 A 手动 `host:port` 覆盖 Tailscale / ZeroTier。
+9. **B9 Web 审查页**：手动开关 + 分享链接，浏览器访客可浏览代码 / 提交并发表行级 / 块级评论。
+
+### B7 局域网同步设计
+
+- **发现**：`mdns-sd` 注册 `_branchline-review._tcp.local.`，TXT 携带 `v`（协议版本）/`id`（实例 id）/`name`（显示名）/`room`（房间号）；同一网段内房间号相同的实例互通。
+- **边界**：局域网端点**没有鉴权**——房间名只用于筛选"和谁同步"（mDNS 发现层过滤；手动对端与中继对端在同步前比对 `/info` 返回的房间），请求里不做房间校验：房间名本身经 mDNS TXT 明文广播，校验它只会制造"有鉴权"的错觉。真正的访问控制只有两处：关掉「局域网同步」后同步端点整体 404（Web 审查页与中继转发不受影响），以及中继链路上的团队令牌。评论内容应按团队内部可见对待。
+- **传输**：`tiny_http` 监听 `0.0.0.0:<port>`（默认 41952，被占用自动换端口）；对端用 TcpStream 手写 HTTP/1.1（`Connection: close`，支持定长 / chunked 响应）。
+  - `GET /branchline/review/v1/info` → 实例信息 + 已登记仓库的身份列表。
+  - `GET /branchline/review/v1/repos/{identity}` → 本地线程 + 墓碑。
+  - `POST /branchline/review/v1/repos/{identity}`（`X-Branchline-Room` 必须匹配）→ 合并后返回合并结果，一次调用双向收敛。
+- **仓库身份**：非 shallow 仓库用 `git rev-list --max-parents=0 --all` 根提交集合 + 各远端规范化 URL 的 sha256；任一身份相交即视为同一仓库。
+- **合并语义**（`git_review::merge_store`）：线程按 `updatedAt` LWW 决定锚点 / 解决状态，评论按 id 取并集；删除写入 `tombstone`，对方更新时间晚于墓碑则复活。本地 schema 升到 2，兼容读取 v1。
+- **触发**：本地增删改 → 400ms 去抖推送全部对端；发现新对端 → 拉取；每 60s 对账；设置页「立即同步」。合并结果有变化时发 `review-threads-changed` 事件，前端 `reload()` 非破坏性刷新（有乐观写入在途时**推迟**到写入落地后补发，不丢弃——丢弃会让对端合并进来的评论一直不显示）。
+- **设置**：偏好 › 集成 › 局域网评论同步（开关 / 显示名 / 房间号 / 端口），持久化于 `<settings>/review-lan.json`。
+
+### B8 互联网中继（方案 B）与手动对端（方案 A）
+
+- **仓库身份复用 B7**；新增两条互通路径，设置页（偏好 › 集成 › 局域网评论同步）同屏管理：
+  - **方案 A 手动对端**：文本框维护 `host:port` 列表（每行一个，最多 16 个，超限或格式错误在保存前提示并阻止落盘），用于 mDNS 组播到不了的虚拟局域网（Tailscale / ZeroTier）；地址走与 B7 相同的 HTTP 同步端点。
+  - **方案 B 中继**：桌面端作为客户端连 `wss://<hub>/hub?token=<团队令牌>&role=desktop`；同一令牌一个房间，中继按仓库身份把请求转给持有该仓库的桌面端。
+- **协议**（"HTTP-over-WebSocket"，见 `apps/desktop/src/git_review_hub.rs` 头注释）：帧为
+  `{t:'hello'|'peers'|'req'|'res'|'error', ...}`；`req{id,to?,method,path,query,headers,body(base64)}` → 目标桌面端用与 B7 完全相同的 `dispatch` 处理，回 `res{id,status,contentType,body(base64)}`；中继不解析业务，只按 `to` / 身份路由。
+- **中继实现**：`server/review-hub`（Node ≥20 + `ws`，`node server.mjs` 或 Docker）；`REVIEW_HUB_TOKENS=a,b` 定义团队令牌（未配置则随机生成并打印）；`/healthz` 健康检查；`/review/` 托管 B9 的 Web 页面；心跳 30s；令牌房间互相隔离。`npm test` 覆盖令牌鉴权、发现、双向转发、隔离与下线广播。
+- **桌面端集成**：`git_review_hub.rs` 用同步 `tungstenite`（rustls，内置根证书）+ 独立线程 `hub_loop`：断线 2s→30s 退避重连，`hello` 携带本机实例与仓库身份，`announce` 在仓库登记时刷新身份，`request(to, ApiRequest)` 同步等 20s；`sync_transports` 把 mDNS 对端、手动对端、中继上的桌面端汇成统一列表走同一套 B7 同步流程。
+- **设置**：中继地址（`wss://…`，http/https 自动映射 ws/wss）+ 团队令牌 + 连接状态与在线桌面端列表。
+
+### B9 Web 审查页
+
+- **形态**：单页零依赖原生 JS（`apps/review-web/{index.html,app.js,app.css}`），桌面端经 `include_str!` 内嵌（`git_review_web.rs`），中继侧由 `server/review-hub` 静态托管（`npm run build` 同步）。
+- **鉴权**：桌面端链接 `http://<IP>:<port>/branchline/review/web/?token=<页面令牌>#<identity>`，令牌在首次开启 Web 页时生成，随设置持久化；中继链接 `https://<hub>/review/?token=<团队令牌>#<identity>`，页面 API 请求以团队令牌经中继转发给持库桌面端（桌面端把中继来的请求标记 `trusted` 免二次鉴权）。
+- **API**（`/branchline/review/web/api`，全部只读写评论不碰 git 状态）：`GET context|tree|file|commits|diff|threads`、`POST threads`、`POST threads/{id}/comments`、`POST threads/{id}/resolved`、`DELETE threads/{id}`；文件浏览限工作区相对路径（穿越防护 + canonicalize 校验），commit 内容走 `git show`/`git diff`。
+- **页面能力**：仓库切换、文件树浏览、行级 / 块级（shift 选区）评论、提交列表与 diff 逐行评论、线程面板（回复 / 解决 / 删除）、作者署名（localStorage）、3s 轮询刷新；直连与中继两种传输自适应。
+- **开关**：偏好 › 集成 › 「Web 审查页」，默认关闭；开启后生成局域网 + 中继两组分享链接（可复制），关闭立即停止托管。
