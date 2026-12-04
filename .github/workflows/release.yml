@@ -78,12 +78,25 @@ jobs:
     needs: publish
     runs-on: ubuntu-22.04
     steps:
-      # 应用内「更新日志」直接展示 Release 正文，所以发布时把固定文案换成「固定文案 + 自动生成的变更说明」。
-      - name: Publish the release with generated notes
+      # 提交直接进 master 时 GitHub 的 generate-notes 只有 Full Changelog 链接，
+      # 所以正文改用「上一个标签..当前标签」的提交列表，应用内更新日志才看得到真实变更。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Publish the release with the commit list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           intro='自动构建的 Branchline 安装包与自动更新清单。安装包在 CI 中使用 Tauri updater 私钥签名，客户端会校验签名后再安装。'
-          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body 2>/dev/null || true)
-          gh release edit "$TAG" --draft=false --notes "$(printf '%s\n\n%s' "$intro" "$notes")" --repo "$GITHUB_REPOSITORY"
+          prev=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            list=$(git log --no-merges --pretty='- %s' "${prev}..${TAG}")
+            compare="**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${TAG}"
+          else
+            list=$(git log --no-merges --pretty='- %s' "$TAG")
+            compare=''
+          fi
+          gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY" \
+            --notes "$(printf '%s\n\n## 变更\n\n%s\n\n%s' "$intro" "$list" "$compare")"
