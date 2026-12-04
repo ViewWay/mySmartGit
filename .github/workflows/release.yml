@@ -78,8 +78,12 @@ jobs:
     needs: publish
     runs-on: ubuntu-22.04
     steps:
-      - name: Publish the release after every platform is uploaded
+      # 应用内「更新日志」直接展示 Release 正文，所以发布时把固定文案换成「固定文案 + 自动生成的变更说明」。
+      - name: Publish the release with generated notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+        run: |
+          intro='自动构建的 Branchline 安装包与自动更新清单。安装包在 CI 中使用 Tauri updater 私钥签名，客户端会校验签名后再安装。'
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body 2>/dev/null || true)
+          gh release edit "$TAG" --draft=false --notes "$(printf '%s\n\n%s' "$intro" "$notes")" --repo "$GITHUB_REPOSITORY"
