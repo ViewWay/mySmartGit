@@ -58,3 +58,13 @@ jobs:
 
       - name: Rust tests
         run: cargo test --manifest-path apps/desktop/Cargo.toml
+
+      - name: Review web page tests
+        run: |
+          npm ci --prefix apps/review-web
+          pnpm test:review-web
+
+      - name: Review hub tests
+        run: |
+          npm ci --prefix server/review-hub
+          pnpm test:review-hub

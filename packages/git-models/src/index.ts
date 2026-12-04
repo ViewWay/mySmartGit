@@ -1130,6 +1130,88 @@ export type ReviewThread = {
   remote: ReviewThreadRemote | null
 }
 
+/** 已删除线程的墓碑（LAN 合并用，防止对端的旧副本把删除的线程复活）；与 git_review.rs ReviewTombstone 对齐。 */
+export type ReviewTombstone = {
+  id: string
+  deletedAt: string
+}
+
+// ---------------------------------------------------------------------------
+// 子项目 LAN：局域网内多台机器对同一仓库共享行级 / 块级评论 —— 与 git_review_lan.rs 同名结构对齐
+// ---------------------------------------------------------------------------
+
+/** LAN 评论同步设置；与 git_review_lan.rs LanReviewSettings 对齐（空值字段后端不序列化）。 */
+export type LanReviewSettings = {
+  enabled: boolean
+  /** 对端看到的显示名；空串时后端使用 "Branchline-<实例 id 前 6 位>"。 */
+  displayName: string
+  /** 房间号：只有房间号相同的实例才互通；空串 = 默认房间。 */
+  room: string
+  /** 首选监听端口；被占用时自动换端口并通过 mDNS 广播实际端口。 */
+  port: number
+  /** 手动对端 `host:port`（方案 A）：虚拟网卡 / 固定 IP 场景下代替 mDNS 发现。 */
+  manualPeers?: string[]
+  /** 中继地址 `wss://host/hub`（方案 B）；空 = 不使用中继。 */
+  hubUrl?: string
+  /** 团队令牌：同令牌的桌面端与浏览器访客互通。 */
+  hubToken?: string
+  /** 是否开放 Web 审查页（手动开关；关闭时页面返回 404）。 */
+  webReviewEnabled?: boolean
+}
+
+/** mDNS 发现的一个对端实例；与 git_review_lan.rs LanReviewPeer 对齐。 */
+export type LanReviewPeer = {
+  instanceId: string
+  name: string
+  address: string
+  port: number
+}
+
+/** 中继上看到的桌面端；与 git_review_hub.rs HubPeer 对齐。 */
+export type LanReviewHubPeer = {
+  instanceId: string
+  name: string
+  /** 该桌面端持有的仓库身份（与本地任一相同即视为同一仓库）。 */
+  identities: string[]
+}
+
+/** LAN 同步的当前状态快照；与 git_review_lan.rs LanReviewStatus 对齐。 */
+export type LanReviewStatus = {
+  enabled: boolean
+  instanceId: string
+  displayName: string
+  room: string
+  port: number
+  boundAddress: string | null
+  peers: LanReviewPeer[]
+  /** 已登记（参与同步）的仓库路径。 */
+  registeredRepositories: string[]
+  lastSyncAt: string | null
+  lastError: string | null
+  webReviewEnabled?: boolean
+  /** Web 审查页访问令牌（持久化，重新打开仍是同一链接）。 */
+  webReviewToken?: string
+  /** 局域网分享链接：`http://IP:PORT/branchline/review/web/?token=…#identity`。 */
+  shareLinks?: string[]
+  /** 中继托管的互联网分享链接：`https://HUB/review/?token=TEAM#identity`。 */
+  hubLinks?: string[]
+  hubUrl?: string
+  hubConnected?: boolean
+  hubError?: string | null
+  hubPeers?: LanReviewHubPeer[]
+  manualPeers?: string[]
+}
+
+/** 一次手动同步的结果；与 git_review_lan.rs LanReviewSyncReport 对齐。 */
+export type LanReviewSyncReport = {
+  repositoryPath: string
+  identities: string[]
+  peers: number
+  reached: number
+  changed: boolean
+  errors: string[]
+}
+
 // ---------------------------------------------------------------------------
 // W4-2 内置终端与自定义命令流水线 —— 与 git_terminal.rs 同名结构对齐
 // ---------------------------------------------------------------------------

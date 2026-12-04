@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Branchline · 代码审查</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="logo">⎇</span>Branchline <span class="sub">代码审查</span></div>
+  <div id="repo-switch" class="repo-switch" hidden>
+    <label for="repo-select">仓库</label>
+    <select id="repo-select"></select>
+  </div>
+  <div class="spacer"></div>
+  <label class="who" for="author">署名</label>
+  <input id="author" placeholder="你的名字" autocomplete="nickname" maxlength="64">
+  <span id="conn" class="conn" data-state="connecting">连接中…</span>
+</header>
+<main id="main">
+  <nav id="side">
+    <div class="tabs" id="tabs">
+      <button type="button" data-view="files" class="active">文件</button>
+      <button type="button" data-view="commits">提交</button>
+      <button type="button" data-view="threads">评论 <em id="thread-count" hidden></em></button>
+    </div>
+    <div id="side-body"></div>
+  </nav>
+  <section id="content" aria-live="polite"></section>
+</main>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

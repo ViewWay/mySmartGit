@@ -13,6 +13,8 @@
     "test": "pnpm typecheck && pnpm test:frontend && pnpm test:git-client && pnpm check:i18n && pnpm check:error-codes",
     "test:frontend": "pnpm --filter @branchline/frontend test",
     "test:git-client": "pnpm --filter @branchline/git-client test",
+    "test:review-web": "npm --prefix apps/review-web test",
+    "test:review-hub": "npm --prefix server/review-hub test",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:i18n:update": "node scripts/check-i18n.mjs --update",
     "check:error-codes": "node scripts/check-error-codes.mjs",

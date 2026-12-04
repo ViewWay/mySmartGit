@@ -12,6 +12,9 @@ mod git_media;
 mod git_recovery;
 mod git_remote;
 mod git_review;
+mod git_review_hub;
+mod git_review_lan;
+mod git_review_web;
 mod git_search;
 mod git_submodule;
 mod git_terminal;
@@ -42,6 +45,9 @@ pub fn run() {
             app.manage(repository_service::RepositoryServiceState::new(
                 app.handle().clone(),
             ));
+            app.manage(crate::git_review_lan::LanReviewState::new());
+            // 局域网评论同步：按持久化设置在后台自动拉起（mDNS + 本地端点）。
+            crate::git_review_lan::bootstrap(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -233,6 +239,12 @@ pub fn run() {
             crate::git_review::upsert_review_thread,
             crate::git_review::delete_review_thread,
             crate::git_review::set_review_thread_resolved,
+            crate::git_review_lan::load_lan_review_settings,
+            crate::git_review_lan::save_lan_review_settings,
+            crate::git_review_lan::get_lan_review_status,
+            crate::git_review_lan::lan_review_register_repository,
+            crate::git_review_lan::get_lan_review_share_links,
+            crate::git_review_lan::lan_review_sync_now,
             // W4-2 内置终端与命令流水线
             crate::git_terminal::start_terminal_session,
             crate::git_terminal::read_terminal_output,

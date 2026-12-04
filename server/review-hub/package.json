@@ -1,0 +1,18 @@
+{
+  "name": "branchline-review-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Branchline 评论中继：让不同网络的桌面端共享同一仓库的代码评论，并托管 Web 审查页",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node sync-web.mjs",
+    "test": "node --test server.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

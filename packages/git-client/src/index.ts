@@ -1306,6 +1306,75 @@ export async function setReviewThreadResolved(
 }
 
 // ---------------------------------------------------------------------------
+// LAN 评论同步（同一仓库在局域网内互通行级 / 块级评论；mDNS 发现 + 本地端点）
+// ---------------------------------------------------------------------------
+
+export type {
+  ReviewTombstone,
+  LanReviewSettings,
+  LanReviewHubPeer,
+  LanReviewPeer,
+  LanReviewStatus,
+  LanReviewSyncReport,
+} from '@branchline/git-models'
+
+/** 读取持久化的局域网同步设置（未启用时也可读取，用于设置面板回显）。 */
+export async function loadLanReviewSettings() {
+  return invoke<import('@branchline/git-models').LanReviewSettings>('load_lan_review_settings', {})
+}
+
+/** 保存并即时生效：启用 → 启动端点 + mDNS 注册；停用 → 关闭。返回最新状态。 */
+export async function saveLanReviewSettings(settings: import('@branchline/git-models').LanReviewSettings) {
+  return invoke<import('@branchline/git-models').LanReviewStatus>('save_lan_review_settings', {
+    settings,
+  })
+}
+
+export async function getLanReviewStatus() {
+  return invoke<import('@branchline/git-models').LanReviewStatus>('get_lan_review_status', {})
+}
+
+/**
+ * 登记仓库参与同步（按根提交 / 远端 URL 计算身份）。未启用时只记住路径，
+ * 启用后由启动流程自动登记。返回仓库的身份列表。
+ */
+export async function registerLanReviewRepository(repositoryPath: string) {
+  return invoke<string[]>('lan_review_register_repository', { repositoryPath })
+}
+
+/** 立即同步：指定仓库（未登记则先登记）或全部已登记仓库。未启用时抛 review.lanUnavailable。 */
+export async function syncLanReviewNow(repositoryPath: string | null = null) {
+  return invoke<import('@branchline/git-models').LanReviewSyncReport[]>('lan_review_sync_now', {
+    repositoryPath,
+  })
+}
+
+/** 指定仓库（null = 全部已登记仓库）的 Web 审查页分享链接；Web 页未开启时为空数组。 */
+export async function getLanReviewShareLinks(repositoryPath: string | null = null) {
+  return invoke<string[]>('get_lan_review_share_links', { repositoryPath })
+}
+
+/** 对端合并进来的评论导致本地线程变化时触发；payload.repositoryPath 指明受影响仓库。 */
+export async function onReviewThreadsChanged(
+  handler: (event: { repositoryPath: string }) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {}
+  const { listen } = await import('@tauri-apps/api/event')
+  return listen<{ repositoryPath: string }>('review-threads-changed', (event) => {
+    handler({ repositoryPath: event.payload.repositoryPath })
+  })
+}
+
+/** 局域网同步开关变化（设置保存 / 启动拉起）时触发。 */
+export async function onReviewLanChanged(handler: (event: { enabled: boolean }) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {}
+  const { listen } = await import('@tauri-apps/api/event')
+  return listen<{ enabled: boolean }>('review-lan-changed', (event) => {
+    handler({ enabled: Boolean(event.payload.enabled) })
+  })
+}
+
+// ---------------------------------------------------------------------------
 // W4-2 内置终端与自定义命令流水线
 // ---------------------------------------------------------------------------
 

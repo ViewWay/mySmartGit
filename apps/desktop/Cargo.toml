@@ -24,6 +24,15 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+# 局域网评论同步：mDNS 发现 + 嵌入式 HTTP 同步端点（tiny_http 零 async 运行时依赖）。
+mdns-sd = "0.22"
+tiny_http = "0.12"
+# 互联网中继（WebSocket 客户端，TLS 走 rustls + 内置根证书）与本机地址枚举
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+base64 = "0.22"
+if-addrs = "0.15"
+# Web 审查页分享令牌是唯一的访问凭据，必须取自系统 CSPRNG（≥128 位熵）。
+getrandom = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # 电池供电探测：kernel32!GetSystemPowerStatus（Win32_System_Power 特性链自带 Win32_Foundation）。

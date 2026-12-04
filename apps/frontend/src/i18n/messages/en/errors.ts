@@ -32,4 +32,7 @@ export const errors = {
   'errors.review.storeCorrupted': 'The review data file is corrupted; the original file was left untouched. Export a backup and reset it',
   'errors.review.invalidThread': 'Invalid review thread ({{field}})',
   'errors.review.threadNotFound': 'Review thread not found',
+  'errors.review.lanSettingsInvalid': 'Invalid LAN sync settings ({{field}})',
+  'errors.review.lanUnavailable': 'LAN comment sync is unavailable',
+  'errors.review.lanBindFailed': 'Failed to bind the LAN sync port',
 } satisfies Record<keyof typeof import('../zh/errors').errors, string>

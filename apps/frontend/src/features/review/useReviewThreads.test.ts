@@ -186,4 +186,112 @@ describe('createReviewController', () => {
     expect(controller.getState().threads.map((item) => item.id)).toEqual(['t1'])
     expect(controller.getState().threads[0].resolved).toBe(true)
   })
+
+  describe('reload（局域网合并后非破坏性刷新）', () => {
+    it('空闲时用服务端结果覆盖线程列表', async () => {
+      const backend = memoryBackend({ list: [thread('t1')] })
+      const controller = createReviewController({ backend })
+      controller.load('/repo')
+      await settle()
+
+      await backend.upsert('/repo', thread('t2'))
+      await controller.reload()
+      expect(controller.getState().threads.map((item) => item.id)).toEqual(['t1', 't2'])
+      expect(backend.calls).toEqual(['list:/repo', 'upsert:t2', 'list:/repo'])
+    })
+
+    it('有乐观写入在途时推迟刷新，写入落地后自动补发（不再丢弃）', async () => {
+      const store = new Map<string, ReviewThread>([['t1', thread('t1')]])
+      const calls: string[] = []
+      let release!: () => void
+      const backend: ReviewBackend = {
+        async list(path) {
+          calls.push(`list:${path}`)
+          return [...store.values()]
+        },
+        async upsert(_path, threadItem) {
+          calls.push(`upsert:${threadItem.id}`)
+          await new Promise<void>((resolve) => { release = resolve })
+          store.set(threadItem.id, threadItem)
+          return threadItem
+        },
+        async remove() {},
+        async resolve(_path, threadId, resolved) {
+          const current = store.get(threadId)
+          if (!current) throw new Error('missing')
+          const saved = { ...current, resolved }
+          store.set(threadId, saved)
+          return saved
+        },
+      }
+      const controller = createReviewController({ backend })
+      controller.load('/repo')
+      await settle()
+
+      controller.addThread({ filePath: 'src/a.ts', line: 3, body: 'note', author: 'dev' })
+      await settle()
+      // 对端合并进来一条新评论；乐观写入仍在途，reload 必须推迟而不是丢弃。
+      store.set('t2', thread('t2'))
+      await controller.reload()
+      expect(calls.filter((call) => call.startsWith('list:'))).toHaveLength(1)
+
+      release()
+      await settle(8)
+      expect(calls.filter((call) => call.startsWith('list:'))).toHaveLength(2)
+      const ids = controller.getState().threads.map((item) => item.id)
+      expect(ids).toContain('t2')
+      expect(ids).toHaveLength(3)
+    })
+
+    it('reload 结果迟到且已被新写入覆盖时，补发一次而不是丢弃', async () => {
+      const store = new Map<string, ReviewThread>([['t1', thread('t1')]])
+      const calls: string[] = []
+      let slow = false
+      let releaseList!: () => void
+      const backend: ReviewBackend = {
+        async list(path) {
+          calls.push(`list:${path}`)
+          if (slow) await new Promise<void>((resolve) => { releaseList = resolve })
+          return [...store.values()]
+        },
+        async upsert(_path, threadItem) {
+          store.set(threadItem.id, threadItem)
+          return threadItem
+        },
+        async remove() {},
+        async resolve(_path, threadId, resolved) {
+          const current = store.get(threadId)
+          if (!current) throw new Error('missing')
+          const saved = { ...current, resolved }
+          store.set(threadId, saved)
+          return saved
+        },
+      }
+      const controller = createReviewController({ backend })
+      controller.load('/repo')
+      await settle()
+
+      slow = true
+      store.set('t2', thread('t2'))
+      void controller.reload()
+      await settle()
+      expect(calls.filter((call) => call.startsWith('list:'))).toHaveLength(2)
+
+      // 结果回来之前又有一次乐观写入 → 版本号前进，这次结果作废。
+      controller.setResolved('t1', true)
+      await settle()
+      slow = false
+      releaseList()
+      await settle(8)
+      expect(calls.filter((call) => call.startsWith('list:'))).toHaveLength(3)
+      expect(controller.getState().threads.map((item) => item.id)).toContain('t2')
+    })
+
+    it('未加载仓库时 reload 不发请求', async () => {
+      const backend = memoryBackend()
+      const controller = createReviewController({ backend })
+      await controller.reload()
+      expect(backend.calls).toEqual([])
+    })
+  })
 })
